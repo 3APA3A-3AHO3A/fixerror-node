@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="400" viewBox="0 0 1120 400" font-family="-apple-system, &quot;Segoe UI&quot;, &quot;Noto Sans&quot;, Helvetica, Arial, sans-serif">
+<rect x="1" y="1" width="1118" height="398" rx="16" fill="#151b23" stroke="#30363d" stroke-width="2"/>
+<g font-family="ui-monospace, SFMono-Regular, Consolas, Menlo, monospace" font-size="15">
+<text x="34" y="48" fill="#9198a1">$ sudo bash /tmp/setup.sh /root/node.conf</text>
+<text x="34" y="84" fill="#3fb950" font-weight="700">━━ Нода Node 1 готова · заняло 7 мин 41 с</text>
+<text x="34" y="118" fill="#79c0ff">Доступ по SSH</text>
+<text x="54" y="142" fill="#e6edf3">команда входа: ssh -p 41822 admin@198.51.100.7</text>
+<text x="54" y="166" fill="#e6edf3">root и пароли: вход запрещён</text>
+<text x="34" y="200" fill="#79c0ff">Шаги</text>
+<text x="54" y="224" fill="#3fb950">✓</text><text x="74" y="224" fill="#e6edf3">Docker · Нода · Ядро Xray (форк) · Geo-базы · UFW + торренты</text>
+<text x="54" y="248" fill="#3fb950">✓</text><text x="74" y="248" fill="#e6edf3">Защита от проберов РКН · Telegram-уведомления · Проверка выходов</text>
+<text x="34" y="282" fill="#d29922">Добавьте ключ ноды на панели — без него не будет сертификата и сайта</text>
+<text x="54" y="306" fill="#e6edf3">echo 'restrict,from="198.51.100.7",command="/bin/cat …" ssh-ed25519 AAAA… node-pull Node 1' \</text>
+<text x="54" y="330" fill="#e6edf3">  | sudo tee -a /var/lib/node-pull/.ssh/authorized_keys</text>
+</g>
+<text x="34" y="374" font-size="17" fill="#9198a1">↳ отчёт сохранён в /root/node-install-report.txt; дальше — меню: sudo bash /tmp/setup.sh</text>
+</svg>
