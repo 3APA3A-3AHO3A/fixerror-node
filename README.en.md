@@ -1,27 +1,82 @@
-# fixerror-node
+<p align="center">
+  <img src="docs/banner.en.svg" alt="fixerror-node — a Remnawave node installer: from a clean VPS to a ready node" width="100%">
+</p>
 
-[Русский](README.md) | English
+<p align="center">
+  <a href="https://github.com/3APA3A-3AHO3A/fixerror-node/actions/workflows/ci.yml"><img alt="tests" src="https://img.shields.io/github/actions/workflow/status/3APA3A-3AHO3A/fixerror-node/ci.yml?branch=main&label=tests"></a>
+  <a href="https://github.com/remnawave"><img alt="Remnawave" src="https://img.shields.io/badge/Remnawave-node-0e8a9e"></a>
+  <img alt="OS" src="https://img.shields.io/badge/Debian%20%7C%20Ubuntu-apt-e95420">
+  <img alt="bash" src="https://img.shields.io/badge/bash-single%20file-3fb950">
+</p>
 
-A Remnawave node installer for FixErrorVPN. It builds a node to the same template as every other node of the service:
-- an admin account with SSH hardening, plus a separate account for AI agents;
-- a firewall with torrent blocking, fail2ban;
-- protection from RKN probers: new inbound connections from government and scanner networks are dropped, the lists are refreshed daily;
-- a shared sysctl template, MTU measurement and pinning, UTC time;
-- Docker and the node container with Loyalsoldier geo databases; the Xray core updates them itself, without restarting the node;
-- the node's Xray core is a [Medium1992/Xray-core-fork](https://github.com/Medium1992/Xray-core-fork) build instead of the Xray from the image: the tag is pinned in the installer and the SHA-256 is checked against the release;
-- Xray egress options: WARP on port 6000, warp-native, Psiphon;
-- for Grafana graphs and bookkeeping: node_exporter (port 9100 for the monitoring server only), vnstat, etckeeper, lynis, mtr;
-- an egress check (WARP, warp-cli, Psiphon, direct) every minute, for monitoring alerts;
-- nginx with the tools site;
-- **node-pull**: the node fetches its certificate and site from the panel;
-- Telegram notifications via `remnawave-notify` (mandatory);
-- an optional xray client for Telegram on Russian nodes, configured from a subscription.
+<p align="center">
+  <a href="#install">🚀 Install</a> &nbsp;·&nbsp; <a href="#main-menu">🧭 Menu</a> &nbsp;·&nbsp; <a href="#what-gets-installed">📦 What gets installed</a> &nbsp;·&nbsp; <a href="#protection-from-rkn-probers">🛡 RKN probers</a> &nbsp;·&nbsp; <a href="#development">🧪 Development</a> &nbsp;·&nbsp; <a href="README.md">🇷🇺 Русский</a>
+</p>
 
-One downloaded file covers the node's whole life cycle: install, diagnostics, targeted repair.
+A [Remnawave](https://docs.rw) node installer for FixErrorVPN. One downloaded file builds a node to the same template as every other node of the service, and then stays with it: diagnostics, targeted repair, component updates.
 
-The node takes its certificate and site from the panel (not from Let's Encrypt), sends notifications via `remnawave-notify`, and follows the shared settings template.
+> [!TIP]
+> **Quick start.** On a clean Debian or Ubuntu, as root:
+> ```bash
+> sudo curl -fsSL https://raw.githubusercontent.com/3APA3A-3AHO3A/fixerror-node/main/setup.sh -o /tmp/setup.sh
+> sudo bash /tmp/setup.sh
+> ```
+> The script asks every question up front, then runs on its own. At the end you get a report and the node key line for the panel. Details — [Install](#install).
 
-## Install
+> [!IMPORTANT]
+> **The script holds no service-specific data.** Domains, CDN networks, account names and ports come from the answers file or from your answers in the terminal. Keep the answers file to yourself, not in the repository.
+
+## What it looks like
+
+<p align="center">
+  <img src="docs/demo.svg" alt="End of an install: node ready, SSH access, steps and the node key line for the panel" width="100%">
+</p>
+
+The installer speaks Russian, so the picture shows its Russian output.
+
+## Features
+
+**Security**
+- An admin account with sudo and SSH hardening: keys only, root closed, a random port. A separate account for AI agents.
+- UFW firewall with torrent blocking, fail2ban.
+- Protection from RKN probers: new inbound connections from government and scanner networks are dropped, the lists are refreshed daily.
+
+**Node and Xray**
+- Docker and the node container with Loyalsoldier geo databases; the Xray core updates them itself, without restarting the node.
+- The Xray core is a [Medium1992/Xray-core-fork](https://github.com/Medium1992/Xray-core-fork) build: the tag is pinned, the SHA-256 is checked against the release.
+- Xray egress options: WARP on port 6000, warp-native, Psiphon.
+- Two roles: `reality` (self-steal on its own site) and `cdn` (origin behind a CDN with XHTTP).
+
+**Certificate, site and notifications**
+- **node-pull**: the node fetches its certificate and tools site from the panel with an SSH key that allows fetching one file only.
+- Telegram notifications via `remnawave-notify`; on Russian nodes, an own xray client configured from a subscription.
+
+**Monitoring and upkeep**
+- node_exporter (9100 for the monitoring server only), vnstat, etckeeper, lynis, mtr.
+- An egress check (WARP, warp-cli, Psiphon, direct) every minute, for [remnawave-monitoring](https://github.com/3APA3A-3AHO3A/remnawave-monitoring) alerts.
+- A shared sysctl template, MTU measurement and pinning, UTC time.
+- A menu: components one by one, diagnostics (changes nothing), repair from a fixed list.
+
+## How it works
+
+```mermaid
+flowchart LR
+    S["<b>setup.sh</b><br/>questions · install<br/>menu · diagnostics"] --> N["Node<br/>remnanode · Xray (fork)<br/>nginx · UFW · ipset"]
+    P["Remnawave panel"] -- "port 2222<br/>panel IP only" --> N
+    N -- "node-pull over SSH<br/>certificate and site" --> P
+    N -- "remnawave-notify" --> T["Telegram"]
+    M["Monitoring"] -- "node_exporter 9100<br/>geo databases · egress" --> N
+    L["Lists<br/>traffic-guard-lists"] -- "daily" --> N
+```
+
+The script is built from the `lib/` modules into one file: a clean server gets a single self-contained `setup.sh`. If SSH drops, the install keeps going inside tmux. A rerun takes its answers from `/etc/fixerror-node/install.conf`.
+
+## Documentation
+
+<details>
+<summary><b>🚀 Install and questions</b></summary>
+
+### Install
 
 ```bash
 sudo curl -fsSL https://raw.githubusercontent.com/3APA3A-3AHO3A/fixerror-node/main/setup.sh -o /tmp/setup.sh
@@ -42,7 +97,7 @@ sudo bash /tmp/setup.sh /root/node.conf
 
 The script has no service-specific domains, networks, account names or ports built in. They come from the answers file (`STUB_NAMES`, `CDN_PATH`, `CDN_RKN_ALLOW_DEFAULT`, `ADMIN_USER`, `SSH_PORT`, `PANEL_SSH_PORT`); keep it to yourself, not in the repository. Anything missing from the file is asked in the terminal before the work starts (without a terminal the installer stops with an explanation or takes a neutral value). On an installed node they are read from `/etc/fixerror-node/install.conf` and from the server itself.
 
-### What it asks
+#### What it asks
 
 | What | Example |
 |---|---|
@@ -58,7 +113,12 @@ The script has no service-specific domains, networks, account names or ports bui
 | Own xray client for Telegram and its subscription link | no by default; needed on Russian nodes |
 | Telegram: token, chat, topic, proxy | mandatory; with the own xray client the proxy is filled in automatically |
 
-## After install: the node key on the panel
+</details>
+
+<details>
+<summary><b>🔑 After install — the node key on the panel</b></summary>
+
+### After install: the node key on the panel
 
 The wildcard certificate of your domain and the tools site sit on the panel in `/var/lib/node-pull/bundle.tar.gz`. The node fetches that bundle over SSH with its own key. The installer creates the key; you add the matching line on the panel. The report prints it ready to paste:
 
@@ -74,7 +134,12 @@ The line allows exactly one thing: fetching the bundle, and only from this node'
 
 The installer fetches the panel's host key from the panel itself and prints its fingerprint. Compare it on the panel with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. To skip that check, put the key into `PANEL_HOSTKEY` in the answers file.
 
-## Main menu
+</details>
+
+<details>
+<summary><b>🧭 Menu, components and repair</b></summary>
+
+### Main menu
 
 | Item | What it does | Changes the system |
 |---|---|---|
@@ -93,7 +158,7 @@ sudo bash /tmp/setup.sh --repair    # repair without questions
 
 `check.sh` is a standalone diagnostics-only script. A test guarantees it never changes anything.
 
-### Components (item 2)
+#### Components (item 2)
 
 ```
  1) Cloudflare WARP        2) Docker          3) Node (redeploy)
@@ -117,7 +182,7 @@ sudo bash /tmp/setup.sh --repair    # repair without questions
 
 The menu itself is in Russian; the list above is a translation.
 
-### How repair differs from install
+#### How repair differs from install
 
 A full install sets everything up from scratch: it resets the ufw rules, recreates the container and reboots. Do not run it over a working node.
 
@@ -131,7 +196,12 @@ Repair works from a fixed list. It prints a plan first, then waits for your answ
 
 Repair never touches the firewall or the nginx site config, and never reboots. The node container is recreated only by the geo databases item.
 
-## What gets installed
+</details>
+
+<details>
+<summary><b>📦 What gets installed</b></summary>
+
+### What gets installed
 
 | What | How |
 |---|---|
@@ -152,6 +222,11 @@ Repair never touches the firewall or the nginx site config, and never reboots. T
 | Time | UTC, chrony |
 | Bookkeeping and audit | `prometheus-node-exporter` (Grafana graphs), `vnstat` (traffic), `etckeeper` (`/etc` history in git), `lynis` (daily audit), `mtr-tiny` |
 
+</details>
+
+<details>
+<summary><b>🛡 Protection from RKN probers</b></summary>
+
 ### Protection from RKN probers
 
 DPI probers and scanners connect to a node like clients and recognise a VPN by its answer. The node does not answer them: inbound connections from government and scanner networks are dropped. The networks come from three lists of [shadow-netlab/traffic-guard-lists](https://github.com/shadow-netlab/traffic-guard-lists): `government_networks`, `antiscanner`, `skipa` (about 2,900 IPv4 and 30 IPv6 networks). These are the same lists rkn-guard uses, without its program and panel: just ipset and a ufw rule.
@@ -162,6 +237,11 @@ DPI probers and scanners connect to a node like clients and recognise a VPN by i
 - After a reboot the sets are restored from a saved copy before ufw starts (`rkn-block-restore.service`, drop-in `ufw.service.d/rkn-block.conf`). Otherwise a rule that refers to a missing set would stop ufw from starting.
 - To see what would go into the sets without changing anything: `sudo rkn-block --print`. To turn it off: menu item 2 → 28 → 2.
 
+</details>
+
+<details>
+<summary><b>⚙️ Node Xray core (fork)</b></summary>
+
 ### Node Xray core (fork)
 
 The node runs a Medium1992/Xray-core-fork build instead of the Xray shipped in the `remnawave/node` image. Clients need no changes.
@@ -170,6 +250,11 @@ The node runs a Medium1992/Xray-core-fork build instead of the Xray shipped in t
 - The tag is pinned in `XRAY_FORK_TAG` (currently `v26.11.9-h2Flow-10`) and saved in `install.conf`. Redeploying the node does not change the core.
 - To update: menu item 2 → 30 — asks for a tag, downloads the build, checks the SHA-256 against the release's `sha256sums.txt`, checks that the binary runs and recreates the container (a few seconds of node downtime). To turn the fork off: `XRAY_FORK=n` in `install.conf`, then redeploy (item 2 → 3).
 - Diagnostics show the core version inside the container and warn if the file was updated but the container was not restarted.
+
+</details>
+
+<details>
+<summary><b>✈️ Own xray client for Telegram (Russian nodes)</b></summary>
 
 ### Own xray client for Telegram (Russian nodes)
 
@@ -180,7 +265,12 @@ api.telegram.org is blocked from Russia, so node notifications go through a sepa
 - A new config is applied only if it passes `xray -test` and Telegram opens through it; otherwise the old one stays, and the failure is reported to Telegram at most once a day. Log: `journalctl -t xray-sub`.
 - Geo databases are shared with the node (`/opt/remnanode/geodata`), so they are always enabled together with the client.
 
-## Files on the server
+</details>
+
+<details>
+<summary><b>🗂 Files on the server</b></summary>
+
+### Files on the server
 
 | Path | Contents |
 |---|---|
@@ -196,7 +286,12 @@ api.telegram.org is blocked from Russia, so node notifications go through a sepa
 
 Secret files have mode 600. Service logs: `journalctl -t node-pull`, `journalctl -t rkn-block`, `journalctl -t xray-sub`.
 
-## Development
+</details>
+
+<details>
+<summary><b>🧪 Development</b></summary>
+
+### Development
 
 `setup.sh` and `check.sh` are build outputs; never edit them by hand. The sources live in `lib/`, and `build.py` concatenates them in file-name order.
 
@@ -246,3 +341,5 @@ Run the tests with `bash tests/run-tests.sh`; they need no server. Besides synta
 - that diagnostics change nothing.
 
 If `remnawave-notify` changes on the panel, update both the reference file and `lib/80-notify.sh`.
+
+</details>
