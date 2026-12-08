@@ -2,7 +2,7 @@
 # ЭТОТ ФАЙЛ СОБРАН АВТОМАТИЧЕСКИ ИЗ lib/*.sh — НЕ РЕДАКТИРУЙТЕ ЕГО ВРУЧНУЮ.
 # Правки вносятся в lib/, затем: python3 build.py
 # Любое изменение здесь будет затёрто при следующей сборке.
-# Собрано из: 00-header.sh, 05-ui.sh, 06-spinner.sh, 07-probes.sh, 10-helpers.sh, 20-prompts.sh, 30-state.sh, 40-system.sh, 45-preflight.sh, 50-security.sh, 52-rknblock.sh, 60-node.sh, 61-xrayfork.sh, 62-geodata.sh, 64-xrayclient.sh, 70-web.sh, 80-notify.sh, 85-extras.sh, 86-egress.sh, 90-install.sh, 92-repair.sh, 94-check.sh, 95-menu.sh, 99-main.sh
+# Собрано из: 00-header.sh, 05-ui.sh, 06-spinner.sh, 07-probes.sh, 10-helpers.sh, 20-prompts.sh, 30-state.sh, 40-system.sh, 45-preflight.sh, 50-security.sh, 52-rknblock.sh, 60-node.sh, 61-xrayfork.sh, 62-geodata.sh, 64-xrayclient.sh, 70-web.sh, 80-notify.sh, 85-extras.sh, 86-egress.sh, 87-egressmon.sh, 90-install.sh, 92-repair.sh, 94-check.sh, 95-menu.sh, 99-main.sh
 
 # ===== lib/00-header.sh ================================================
 # ##########################################################################
@@ -3927,13 +3927,36 @@ PLANNED=/run/remnawave-notify.planned   # метка планового пере
 REBOOT_SENT=/var/lib/remnawave-notify.reboot   # когда последний раз напоминали о перезагрузке
 DOWN=/run/remnawave-notify.down         # метка «нода лежит, уже сообщили»
 
+# IP в заголовке. SERVER_IP из настроек берётся, только пока он висит на этом
+# сервере или сервер за NAT (своих публичных адресов нет). Иначе — после смены
+# адреса — в уведомлениях оставался старый IP: берём адрес, с которого сервер
+# выходит в интернет.
+is_public() {
+    case "$1" in
+        ''|10.*|127.*|169.254.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) return 1 ;;
+        100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*) return 1 ;;
+    esac
+    return 0
+}
+server_ip() {
+    local own src
+    own=$(ip -4 -o addr show scope global 2>/dev/null | awk '{sub(/\/.*/, "", $4); print $4}')
+    if [ -n "${SERVER_IP:-}" ] && echo "$own" | grep -qxF "$SERVER_IP"; then
+        echo "$SERVER_IP"; return 0
+    fi
+    src=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") { print $(i+1); exit }}')
+    if is_public "$src"; then echo "$src"; else echo "${SERVER_IP:-}"; fi
+    return 0
+}
+
 send() {
     [ "${NOTIFY_ENABLED:-1}" = 1 ] || return 0
     [ -n "${TG_BOT_TOKEN:-}" ] && [ -n "${TG_CHAT_ID:-}" ] || return 0
     local args=(-s --max-time 15 --retry 2 -X POST)
     [ -n "${TG_PROXY:-}" ] && args+=(-x "$TG_PROXY")
+    local sip; sip=$(server_ip)
     args+=(-d "chat_id=$TG_CHAT_ID" -d "parse_mode=HTML"
-           --data-urlencode "text=🖥 <b>${SERVER_LABEL:-$(hostname)}</b>${SERVER_IP:+  <code>$SERVER_IP</code>}
+           --data-urlencode "text=🖥 <b>${SERVER_LABEL:-$(hostname)}</b>${sip:+  <code>$sip</code>}
 $1")
     [ -n "${TG_TOPIC_ID:-}" ] && args+=(-d "message_thread_id=$TG_TOPIC_ID")
     [ "${SILENT:-0}" = 1 ] && args+=(-d "disable_notification=true")
@@ -4361,6 +4384,115 @@ egress_outbounds_json() {
     return 0
 }
 
+# ===== lib/87-egressmon.sh =============================================
+# ─────────────────────────────────────────────────────────────
+#  Проверка выходов ноды для мониторинга (remnawave-monitoring)
+#  Раз в минуту cron ходит в интернет через каждый локальный выход Xray —
+#  интерфейс warp (warp-native), SOCKS warp-cli (WARP_PORT), SOCKS Psiphon
+#  (PSIPHON_PORT) — и кладёт результат в текстовый сборщик node_exporter:
+#  работает ли, IP и страна выхода, через Cloudflare ли (warp=on), задержка.
+#  Мониторинг шлёт алерт «Выход не работает на ноде: warpcli».
+#  Выходы, которых на ноде нет, не проверяются и в метриках не появляются.
+# ─────────────────────────────────────────────────────────────
+
+EGRESSMON_BIN="/usr/local/sbin/rwmon-egress"
+EGRESSMON_CRON="/etc/cron.d/rwmon-egress"
+
+egressmon_script() {
+    # Порты подставляются при установке; всё остальное скрипт узнаёт сам на каждом запуске
+    cat <<EOF
+#!/bin/bash
+# fixerror-node: проверка выходов ноды для мониторинга (cron $EGRESSMON_CRON).
+# Метрики — в $GEODATA_PROM_DIR/rwmon-egress.prom (текстовый сборщик node_exporter).
+# Запуск руками ничего не меняет: rwmon-egress && cat $GEODATA_PROM_DIR/rwmon-egress.prom
+set -u
+WARP_PORT="$WARP_PORT"
+PSIPHON_PORT="$PSIPHON_PORT"
+DIR="$GEODATA_PROM_DIR"
+EOF
+    cat <<'EOF'
+URL="https://www.cloudflare.com/cdn-cgi/trace"
+TRIES=2                     # одна случайная неудача — ещё не сбой
+TIMEOUT=10
+[ -d "$DIR" ] || exit 0
+TMP=$(mktemp -d) || exit 0
+trap 'rm -rf "$TMP"' EXIT
+
+# Адрес, на котором слушает порт: 127.0.0.1, шлюз docker0 и т.п.; пусто — не слушает
+listen_addr() {
+    local a
+    a=$(ss -H -ltn 2>/dev/null | awk '{print $4}' | grep -E ":$1\$" | head -1)
+    [ -n "$a" ] || return 1
+    a="${a%:*}"; a="${a#[}"; a="${a%]}"
+    case "$a" in ''|'*'|0.0.0.0|::) a=127.0.0.1 ;; esac
+    echo "$a"
+}
+
+# probe <имя> <аргументы curl>: пишет метрики в $TMP/<имя>
+probe() {
+    local name=$1 i t0 t1 body ip loc warp up=0 lat=0
+    shift
+    for i in $(seq 1 $TRIES); do
+        t0=$(date +%s%N)
+        body=$(curl -fsS --max-time $TIMEOUT "$@" "$URL" 2>/dev/null)
+        t1=$(date +%s%N)
+        ip=$(printf '%s\n' "$body" | sed -n 's/^ip=//p' | head -1)
+        if [ -n "$ip" ]; then up=1; break; fi
+        [ "$i" -lt $TRIES ] && sleep 3
+    done
+    {
+        echo "rwmon_egress_up{egress=\"$name\"} $up"
+        if [ "$up" = 1 ]; then
+            loc=$(printf '%s\n' "$body" | sed -n 's/^loc=//p' | head -1 | tr -cd 'A-Za-z')
+            warp=$(printf '%s\n' "$body" | sed -n 's/^warp=//p' | head -1)
+            lat=$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.3f", (b - a) / 1e9 }')
+            ip=$(printf '%s' "$ip" | tr -cd '0-9a-fA-F.:')
+            echo "rwmon_egress_latency_seconds{egress=\"$name\"} $lat"
+            echo "rwmon_egress_cloudflare_warp{egress=\"$name\"} $([ "$warp" = on ] || [ "$warp" = plus ] && echo 1 || echo 0)"
+            echo "rwmon_egress_exit_info{egress=\"$name\",ip=\"$ip\",country=\"$loc\"} 1"
+        fi
+    } > "$TMP/$name"
+}
+
+# Без выхода — напрямую: чтобы отличать «выход сломан» от «у ноды нет интернета»
+probe direct &
+if ip link show warp >/dev/null 2>&1; then probe warp --interface warp & fi
+if a=$(listen_addr "$WARP_PORT"); then probe warpcli --socks5-hostname "$a:$WARP_PORT" & fi
+if a=$(listen_addr "$PSIPHON_PORT"); then probe psiphon --socks5-hostname "$a:$PSIPHON_PORT" & fi
+wait
+
+{
+    echo "# HELP rwmon_egress_up Выход ноды работает (1) или нет (0) — cron rwmon-egress из fixerror-node"
+    echo "# TYPE rwmon_egress_up gauge"
+    cat "$TMP"/* 2>/dev/null
+    echo "rwmon_egress_timestamp_seconds $(date +%s)"
+} > "$DIR/.rwmon-egress.prom.tmp" && mv "$DIR/.rwmon-egress.prom.tmp" "$DIR/rwmon-egress.prom"
+EOF
+}
+
+comp_egressmon() {
+    echo ">>> Проверка выходов для мониторинга (WARP, warp-cli, Psiphon)..."
+    if [[ ! -d "$GEODATA_PROM_DIR" ]]; then
+        echo "  Нет $GEODATA_PROM_DIR — node_exporter не установлен, мониторингу нечего отдавать. Пропускаю."
+        return 0
+    fi
+    egressmon_script > "$EGRESSMON_BIN.tmp" && chmod 755 "$EGRESSMON_BIN.tmp" && mv "$EGRESSMON_BIN.tmp" "$EGRESSMON_BIN" \
+        || { echo "  [СБОЙ] не удалось записать $EGRESSMON_BIN"; return 1; }
+    cat > "$EGRESSMON_CRON" <<EOF
+# fixerror-node: выходы ноды для мониторинга (алерт «Выход не работает на ноде»)
+* * * * * root $EGRESSMON_BIN >/dev/null 2>&1
+EOF
+    chmod 644 "$EGRESSMON_CRON"
+    "$EGRESSMON_BIN" || true
+    local f="$GEODATA_PROM_DIR/rwmon-egress.prom" line
+    if [[ -f "$f" ]]; then
+        while read -r line; do
+            echo "  ${line#rwmon_egress_up}"
+        done < <(grep '^rwmon_egress_up' "$f")
+    fi
+    return 0
+}
+
 # ===== lib/90-install.sh ===============================================
 # ##########################################################################
 #  ПОЛНАЯ УСТАНОВКА
@@ -4527,6 +4659,8 @@ full_install() {
     do_step "Нода Remnanode" comp_node
     do_step "Сайт ноды в nginx" comp_web_site
     do_step "node-pull (сертификат и сайт с панели)" comp_node_pull
+    # После WARP и Psiphon: проверяет выходы, которые реально поставились
+    do_step "Проверка выходов для мониторинга" comp_egressmon
 
     local fails; fails=$(ui_fail_count "${SUMMARY[@]}")
     if [[ "$fails" -eq 0 ]]; then
@@ -4944,6 +5078,24 @@ rh_check() {
     else
         rhc_warn "node_exporter не работает — графиков сервера в Grafana не будет"
         rhc_fix "node_exporter: sudo apt install prometheus-node-exporter"
+    fi
+    # Выходы ноды (WARP, warp-cli, Psiphon) — для алерта мониторинга «Выход не работает на ноде»
+    if [[ -f /etc/cron.d/rwmon-egress ]]; then
+        local rhc_eg=/var/lib/prometheus/node-exporter/rwmon-egress.prom rhc_down
+        if [[ -f "$rhc_eg" && $(( $(date +%s) - $(stat -c %Y "$rhc_eg") )) -lt 300 ]]; then
+            rhc_down=$(sed -n 's/^rwmon_egress_up{egress="\([a-z]*\)"} 0$/\1/p' "$rhc_eg" | tr '\n' ' ')
+            if [[ -n "$rhc_down" ]]; then
+                rhc_warn "не работают выходы: $rhc_down(файл $rhc_eg)"
+            else
+                rhc_ok "выходы ноды работают, результат уходит в мониторинг (cron rwmon-egress)"
+            fi
+        else
+            rhc_warn "cron rwmon-egress есть, но результата за 5 минут нет ($rhc_eg)"
+            rhc_fix "проверка выходов: меню, пункт 2 -> 31"
+        fi
+    else
+        rhc_warn "нет cron rwmon-egress — мониторинг не узнает, если WARP или Psiphon на ноде перестанут работать"
+        rhc_fix "проверка выходов: меню, пункт 2 -> 31"
     fi
 
     # ----------------------------------------------------------------------
@@ -5713,6 +5865,7 @@ components_menu() {
         echo "28) Защита от проберов РКН (ipset, обновление раз в сутки)"
         echo "29) xray-клиент для Telegram (ноды в РФ, конфиг из подписки)"
         echo "30) Ядро Xray ноды (форк $XRAY_FORK_REPO): поставить или обновить"
+        echo "31) Проверка выходов для мониторинга (WARP, warp-cli, Psiphon)"
         echo "14) Защита диска          15) Обновить ноду  16) Статус ноды"
         echo "20) Обновить систему (apt upgrade + перезагрузка)"
         echo "--- Диагностика ---"
@@ -5749,6 +5902,7 @@ components_menu() {
             28) menu_step "Защита от проберов РКН" comp_rkn_block_menu ;;
             29) menu_step "xray-клиент для Telegram" comp_xray_client_menu ;;
             30) menu_step "Ядро Xray ноды"         comp_xray_fork_menu ;;
+            31) menu_step "Проверка выходов"       comp_egressmon ;;
              0) return ;;
              *) echo "Нет такого пункта." ;;
         esac

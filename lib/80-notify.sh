@@ -36,13 +36,36 @@ PLANNED=/run/remnawave-notify.planned   # метка планового пере
 REBOOT_SENT=/var/lib/remnawave-notify.reboot   # когда последний раз напоминали о перезагрузке
 DOWN=/run/remnawave-notify.down         # метка «нода лежит, уже сообщили»
 
+# IP в заголовке. SERVER_IP из настроек берётся, только пока он висит на этом
+# сервере или сервер за NAT (своих публичных адресов нет). Иначе — после смены
+# адреса — в уведомлениях оставался старый IP: берём адрес, с которого сервер
+# выходит в интернет.
+is_public() {
+    case "$1" in
+        ''|10.*|127.*|169.254.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) return 1 ;;
+        100.6[4-9].*|100.[7-9][0-9].*|100.1[01][0-9].*|100.12[0-7].*) return 1 ;;
+    esac
+    return 0
+}
+server_ip() {
+    local own src
+    own=$(ip -4 -o addr show scope global 2>/dev/null | awk '{sub(/\/.*/, "", $4); print $4}')
+    if [ -n "${SERVER_IP:-}" ] && echo "$own" | grep -qxF "$SERVER_IP"; then
+        echo "$SERVER_IP"; return 0
+    fi
+    src=$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i < NF; i++) if ($i == "src") { print $(i+1); exit }}')
+    if is_public "$src"; then echo "$src"; else echo "${SERVER_IP:-}"; fi
+    return 0
+}
+
 send() {
     [ "${NOTIFY_ENABLED:-1}" = 1 ] || return 0
     [ -n "${TG_BOT_TOKEN:-}" ] && [ -n "${TG_CHAT_ID:-}" ] || return 0
     local args=(-s --max-time 15 --retry 2 -X POST)
     [ -n "${TG_PROXY:-}" ] && args+=(-x "$TG_PROXY")
+    local sip; sip=$(server_ip)
     args+=(-d "chat_id=$TG_CHAT_ID" -d "parse_mode=HTML"
-           --data-urlencode "text=🖥 <b>${SERVER_LABEL:-$(hostname)}</b>${SERVER_IP:+  <code>$SERVER_IP</code>}
+           --data-urlencode "text=🖥 <b>${SERVER_LABEL:-$(hostname)}</b>${sip:+  <code>$sip</code>}
 $1")
     [ -n "${TG_TOPIC_ID:-}" ] && args+=(-d "message_thread_id=$TG_TOPIC_ID")
     [ "${SILENT:-0}" = 1 ] && args+=(-d "disable_notification=true")

@@ -1616,6 +1616,43 @@ if [[ -n "$REPBLK" ]] && ! grep -qE '\$\{?ADMIN_PASS([^_]|$)' <<< "$REPBLK" \
 else bad "пароль учётки всё ещё попадает в отчёт или журнал"; fi
 
 # --------------------------------------------------------------------------
+head_ "32. Проверка выходов для мониторинга (rwmon-egress)"
+# --------------------------------------------------------------------------
+# Скрипт собирается из модуля и запускается с заглушками curl, ss и ip:
+# warp-cli отвечает через Cloudflare, Psiphon не отвечает, интерфейса warp нет.
+EG=$(mktemp -d); mkdir -p "$EG/bin" "$EG/prom"
+cat > "$EG/bin/curl" <<'STUB'
+#!/bin/bash
+case "$*" in
+    *127.0.0.1:6000*) printf 'ip=104.28.1.2\nloc=PL\nwarp=on\n' ;;
+    *1080*) exit 28 ;;
+    *) printf 'ip=203.0.113.5\nloc=PL\nwarp=off\n' ;;
+esac
+STUB
+cat > "$EG/bin/ss" <<'STUB'
+#!/bin/bash
+printf 'LISTEN 0 4096 127.0.0.1:6000 0.0.0.0:*\nLISTEN 0 4096 172.17.0.1:1080 0.0.0.0:*\n'
+STUB
+printf '#!/bin/bash\nexit 1\n' > "$EG/bin/ip"
+chmod +x "$EG/bin/"*
+RH_LIB_ONLY=1 bash -c 'source "'"$ROOT"'/setup.sh"; GEODATA_PROM_DIR="'"$EG/prom"'"; egressmon_script' > "$EG/rwmon-egress"
+if bash -n "$EG/rwmon-egress" && PATH="$EG/bin:$PATH" bash "$EG/rwmon-egress"; then
+    F="$EG/prom/rwmon-egress.prom"
+    grep -qx 'rwmon_egress_up{egress="warpcli"} 1' "$F" && grep -qx 'rwmon_egress_cloudflare_warp{egress="warpcli"} 1' "$F" \
+        && ok "warp-cli: работает и выходит через Cloudflare" || { bad "warp-cli не распознан:"; sed 's/^/      /' "$F"; }
+    grep -qx 'rwmon_egress_up{egress="psiphon"} 0' "$F" && ok "Psiphon не отвечает — up 0" || bad "сбой Psiphon не виден"
+    grep -qx 'rwmon_egress_cloudflare_warp{egress="direct"} 0' "$F" && grep -q 'rwmon_egress_exit_info{egress="direct",ip="203.0.113.5",country="PL"} 1' "$F" \
+        && ok "прямой выход: IP и страна" || bad "нет IP/страны прямого выхода"
+    grep -q 'egress="warp"' "$F" && bad "проверен интерфейс warp, которого нет" || ok "нет интерфейса warp — не проверяется"
+    grep -q '^rwmon_egress_timestamp_seconds [0-9]' "$F" && ok "время проверки в метриках" || bad "нет времени проверки"
+else
+    bad "скрипт rwmon-egress не запускается"
+fi
+grep -q 'do_step "Проверка выходов для мониторинга" comp_egressmon' lib/90-install.sh \
+    && ok "проверка выходов ставится при полной установке" || bad "проверка выходов не входит в установку"
+rm -rf "$EG"
+
+# --------------------------------------------------------------------------
 head_ "30. shellcheck (если установлен)"
 # --------------------------------------------------------------------------
 if command -v shellcheck >/dev/null 2>&1; then

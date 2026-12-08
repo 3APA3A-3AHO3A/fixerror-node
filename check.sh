@@ -431,6 +431,24 @@ rh_check() {
         rhc_warn "node_exporter не работает — графиков сервера в Grafana не будет"
         rhc_fix "node_exporter: sudo apt install prometheus-node-exporter"
     fi
+    # Выходы ноды (WARP, warp-cli, Psiphon) — для алерта мониторинга «Выход не работает на ноде»
+    if [[ -f /etc/cron.d/rwmon-egress ]]; then
+        local rhc_eg=/var/lib/prometheus/node-exporter/rwmon-egress.prom rhc_down
+        if [[ -f "$rhc_eg" && $(( $(date +%s) - $(stat -c %Y "$rhc_eg") )) -lt 300 ]]; then
+            rhc_down=$(sed -n 's/^rwmon_egress_up{egress="\([a-z]*\)"} 0$/\1/p' "$rhc_eg" | tr '\n' ' ')
+            if [[ -n "$rhc_down" ]]; then
+                rhc_warn "не работают выходы: $rhc_down(файл $rhc_eg)"
+            else
+                rhc_ok "выходы ноды работают, результат уходит в мониторинг (cron rwmon-egress)"
+            fi
+        else
+            rhc_warn "cron rwmon-egress есть, но результата за 5 минут нет ($rhc_eg)"
+            rhc_fix "проверка выходов: меню, пункт 2 -> 31"
+        fi
+    else
+        rhc_warn "нет cron rwmon-egress — мониторинг не узнает, если WARP или Psiphon на ноде перестанут работать"
+        rhc_fix "проверка выходов: меню, пункт 2 -> 31"
+    fi
 
     # ----------------------------------------------------------------------
     rhc_sect "SSH"

@@ -163,6 +163,8 @@ full_install() {
     do_step "Нода Remnanode" comp_node
     do_step "Сайт ноды в nginx" comp_web_site
     do_step "node-pull (сертификат и сайт с панели)" comp_node_pull
+    # После WARP и Psiphon: проверяет выходы, которые реально поставились
+    do_step "Проверка выходов для мониторинга" comp_egressmon
 
     local fails; fails=$(ui_fail_count "${SUMMARY[@]}")
     if [[ "$fails" -eq 0 ]]; then
