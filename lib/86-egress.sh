@@ -119,9 +119,11 @@ comp_psiphon() {
     if psiphon_active && [[ -z "${RH_FORCE:-}" ]]; then
         echo "  Уже установлен и работает — не переустанавливаю."
     else
-        # --impersonate: проверка Gemini ходит как браузер, и сторож сам уходит с выхода,
-        # где Google ставит капчу (без него такой выход держится часами)
-        local f args=(--no-http --bulk-test-mb 0 --impersonate)
+        # --impersonate-gemini: проверка Gemini ходит как браузер, и сторож сам уходит
+        # с выхода, где Google ставит капчу (без него такой выход держится часами).
+        # До vps-psiphon 1.5 флаг назывался --impersonate; теперь старое имя —
+        # отказ с выходом 1, и раньше «|| true» это скрывал: Psiphon не ставился.
+        local f rc=0 args=(--no-http --bulk-test-mb 0 --impersonate-gemini)
         [[ -n "$region" ]] && args+=(--region "$region")
         f=$(mktemp)
         if ! curl -fsSL --max-time 60 "$PSIPHON_URL" -o "$f" || ! bash -n "$f"; then
@@ -129,8 +131,11 @@ comp_psiphon() {
         fi
         echo "  Флаги: ${args[*]}"
         ui_step_status "Psiphon: ставлю и жду первый туннель"
-        bash "$f" "${args[@]}" </dev/null >>"$SETUP_LOG" 2>&1 || true
+        bash "$f" "${args[@]}" </dev/null >>"$SETUP_LOG" 2>&1 || rc=$?
         rm -f "$f"
+        if [[ "$rc" -ne 0 ]]; then
+            echo "  [ВНИМАНИЕ] установщик vps-psiphon вышел с кодом $rc (см. $SETUP_LOG)"
+        fi
     fi
     # Порог скорости в вотчдоге отключаем: на части нод он ложно браковал выходы
     if [[ -f /etc/default/vps-psiphon ]]; then

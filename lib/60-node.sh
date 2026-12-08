@@ -114,16 +114,32 @@ EOF
     # Свои geo-базы подключаем, только если они уже скачаны: пустой каталог
     # закрыл бы встроенные в образ базы, и Xray не стартовал бы. Каталог —
     # целиком и с записью: базы в нём обновляет само ядро (см. 62-geodata).
+    # Ядро-форк — тоже только если файл на месте: том на несуществующий путь
+    # docker создал бы каталогом, и контейнер не запустился бы.
+    local vols=() v
     if geodata_present; then
-        cat <<EOF >> /opt/remnanode/docker-compose.yml
-    volumes:
-      - $GEODATA_DIR:/usr/local/share/xray
-EOF
+        vols+=("$GEODATA_DIR:/usr/local/share/xray")
         echo "  Подключены geo-базы из $GEODATA_DIR"
+    fi
+    if xray_fork_wanted && [[ -x "$XRAY_FORK_BIN" ]]; then
+        vols+=("$XRAY_FORK_BIN:/usr/local/bin/xray:ro")
+        echo "  Подключено ядро Xray из $XRAY_FORK_BIN"
+    elif xray_fork_wanted; then
+        echo "  [ВНИМАНИЕ] ядра-форка нет в $XRAY_FORK_BIN — нода пойдёт на Xray из образа"
+    fi
+    if (( ${#vols[@]} )); then
+        echo "    volumes:" >> /opt/remnanode/docker-compose.yml
+        for v in "${vols[@]}"; do
+            echo "      - $v" >> /opt/remnanode/docker-compose.yml
+        done
     fi
     node_dir_perms   # compose — 600 (внутри SECRET_KEY), владелец — $ADMIN_USER
     node_planned "передеплой ноды установщиком"
-    if ! ( cd /opt/remnanode && docker compose up -d ) >>"$SETUP_LOG" 2>&1; then
+    # --force-recreate: подменили бинарник ядра, а compose тот же — без
+    # пересоздания контейнер так и работал бы со старым файлом
+    local up_args=(up -d)
+    [[ -n "${RH_NODE_RECREATE:-}" ]] && up_args+=(--force-recreate)
+    if ! ( cd /opt/remnanode && docker compose "${up_args[@]}" ) >>"$SETUP_LOG" 2>&1; then
         echo "  [СБОЙ] docker compose up не отработал (см. $SETUP_LOG)"
         node_status
         return 1

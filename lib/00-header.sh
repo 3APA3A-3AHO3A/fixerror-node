@@ -69,6 +69,12 @@ PSIPHON_PORT="1080"     # SOCKS5 Psiphon (vps-psiphon), им пользуетс�
 # Сторонние установщики выходов — прямо из их репозиториев на GitHub
 WARP_NATIVE_URL="https://raw.githubusercontent.com/distillium/warp-native/main/install.sh"
 PSIPHON_URL="https://raw.githubusercontent.com/Chara-Freedom/vps-psiphon/main/psiphon_install.sh"
+# Ядро Xray ноды: сборка форка вместо Xray из образа (см. 61-xrayfork).
+# Тег закреплён: обновление ядра — осознанный шаг (меню, пункт 2 -> 30),
+# а не то, что случается само при передеплое.
+XRAY_FORK_REPO="Medium1992/Xray-core-fork"
+XRAY_FORK_TAG="${XRAY_FORK_TAG:-v26.11.9-h2Flow-10}"
+XRAY_FORK_BIN="/opt/remnanode/xray"
 # Geo-базы для Xray внутри ноды (Loyalsoldier): каталог подключается в
 # контейнер целиком, обновляет базы само ядро (блок geodata в профиле панели)
 GEODATA_DIR="/opt/remnanode/geodata"
