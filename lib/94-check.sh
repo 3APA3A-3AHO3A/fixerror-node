@@ -477,6 +477,27 @@ rh_check() {
             rhc_info "geo-базы: встроенные в образ ноды (свои не подключены)"
         fi
 
+        # Ядро Xray: форк из $XRAY_FORK_BIN или Xray из образа ноды
+        local rhc_xv rhc_fv
+        rhc_xv=$(docker exec remnanode /usr/local/bin/xray version 2>/dev/null | head -1 | awk '{print $2}')
+        if grep -qE "^[[:space:]]*-[[:space:]]*$XRAY_FORK_BIN:/usr/local/bin/xray" "$rhc_compose" 2>/dev/null; then
+            if [[ ! -x "$XRAY_FORK_BIN" ]]; then
+                rhc_bad "в compose подключено ядро $XRAY_FORK_BIN, а файла нет — Xray не стартует"
+                rhc_fix "ядро Xray: меню, пункт 2 -> 30"
+            else
+                rhc_fv=$("$XRAY_FORK_BIN" version 2>/dev/null | head -1 | awk '{print $2}')
+                rhc_ok "ядро Xray — форк ${rhc_fv:-?} (в контейнере: ${rhc_xv:-?})"
+                if [[ -n "$rhc_fv" && -n "$rhc_xv" && "$rhc_fv" != "$rhc_xv" ]]; then
+                    rhc_warn "файл ядра обновлён, а контейнер работает со старым — нужен перезапуск ноды"
+                    rhc_fix "ядро Xray: меню, пункт 2 -> 30"
+                fi
+                [[ "$XRAY_FORK_TAG" == "v${rhc_fv}" ]]                     || rhc_info "закреплённый в установщике тег — $XRAY_FORK_TAG"
+            fi
+        else
+            rhc_warn "ядро Xray из образа ноды (${rhc_xv:-?}), форк $XRAY_FORK_REPO не подключён"
+            rhc_fix "ядро Xray: меню, пункт 2 -> 30"
+        fi
+
         # Выходы для Xray: warp-native (интерфейс warp) и Psiphon (SOCKS)
         if [[ -d /opt/warp-native ]] || systemctl cat wg-quick@warp >/dev/null 2>&1; then
             if ip link show warp >/dev/null 2>&1 && systemctl is-active --quiet wg-quick@warp; then

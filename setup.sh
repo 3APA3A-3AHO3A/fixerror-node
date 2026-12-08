@@ -2,7 +2,7 @@
 # ЭТОТ ФАЙЛ СОБРАН АВТОМАТИЧЕСКИ ИЗ lib/*.sh — НЕ РЕДАКТИРУЙТЕ ЕГО ВРУЧНУЮ.
 # Правки вносятся в lib/, затем: python3 build.py
 # Любое изменение здесь будет затёрто при следующей сборке.
-# Собрано из: 00-header.sh, 05-ui.sh, 06-spinner.sh, 07-probes.sh, 10-helpers.sh, 20-prompts.sh, 30-state.sh, 40-system.sh, 45-preflight.sh, 50-security.sh, 52-rknblock.sh, 60-node.sh, 62-geodata.sh, 64-xrayclient.sh, 70-web.sh, 80-notify.sh, 85-extras.sh, 86-egress.sh, 90-install.sh, 92-repair.sh, 94-check.sh, 95-menu.sh, 99-main.sh
+# Собрано из: 00-header.sh, 05-ui.sh, 06-spinner.sh, 07-probes.sh, 10-helpers.sh, 20-prompts.sh, 30-state.sh, 40-system.sh, 45-preflight.sh, 50-security.sh, 52-rknblock.sh, 60-node.sh, 61-xrayfork.sh, 62-geodata.sh, 64-xrayclient.sh, 70-web.sh, 80-notify.sh, 85-extras.sh, 86-egress.sh, 90-install.sh, 92-repair.sh, 94-check.sh, 95-menu.sh, 99-main.sh
 
 # ===== lib/00-header.sh ================================================
 # ##########################################################################
@@ -75,6 +75,12 @@ PSIPHON_PORT="1080"     # SOCKS5 Psiphon (vps-psiphon), им пользуетс�
 # Сторонние установщики выходов — прямо из их репозиториев на GitHub
 WARP_NATIVE_URL="https://raw.githubusercontent.com/distillium/warp-native/main/install.sh"
 PSIPHON_URL="https://raw.githubusercontent.com/Chara-Freedom/vps-psiphon/main/psiphon_install.sh"
+# Ядро Xray ноды: сборка форка вместо Xray из образа (см. 61-xrayfork).
+# Тег закреплён: обновление ядра — осознанный шаг (меню, пункт 2 -> 30),
+# а не то, что случается само при передеплое.
+XRAY_FORK_REPO="Medium1992/Xray-core-fork"
+XRAY_FORK_TAG="${XRAY_FORK_TAG:-v26.11.9-h2Flow-10}"
+XRAY_FORK_BIN="/opt/remnanode/xray"
 # Geo-базы для Xray внутри ноды (Loyalsoldier): каталог подключается в
 # контейнер целиком, обновляет базы само ядро (блок geodata в профиле панели)
 GEODATA_DIR="/opt/remnanode/geodata"
@@ -1168,7 +1174,7 @@ save_state() {
                   SSH_PUBLIC_KEY SSH_EXTRA_KEYS SSH_PORT ADMIN_USER \
                   AGENT_USER AGENT_SSH_KEYS GEODATA RKN_BLOCK RKN_ALLOW INSTALL_WARP INSTALL_WARP_NATIVE \
                   INSTALL_PSIPHON PSIPHON_REGION INSTALL_SPEEDTEST SETUP_TG \
-                  INSTALL_XRAY_CLIENT XRAY_SUB_URL \
+                  INSTALL_XRAY_CLIENT XRAY_SUB_URL XRAY_FORK XRAY_FORK_TAG \
                   TG_BOT_TOKEN TG_CHAT_ID TG_TOPIC_ID TG_PROXY; do
             printf '%s=%q\n' "$_v" "${!_v-}"
         done
@@ -2820,16 +2826,32 @@ EOF
     # Свои geo-базы подключаем, только если они уже скачаны: пустой каталог
     # закрыл бы встроенные в образ базы, и Xray не стартовал бы. Каталог —
     # целиком и с записью: базы в нём обновляет само ядро (см. 62-geodata).
+    # Ядро-форк — тоже только если файл на месте: том на несуществующий путь
+    # docker создал бы каталогом, и контейнер не запустился бы.
+    local vols=() v
     if geodata_present; then
-        cat <<EOF >> /opt/remnanode/docker-compose.yml
-    volumes:
-      - $GEODATA_DIR:/usr/local/share/xray
-EOF
+        vols+=("$GEODATA_DIR:/usr/local/share/xray")
         echo "  Подключены geo-базы из $GEODATA_DIR"
+    fi
+    if xray_fork_wanted && [[ -x "$XRAY_FORK_BIN" ]]; then
+        vols+=("$XRAY_FORK_BIN:/usr/local/bin/xray:ro")
+        echo "  Подключено ядро Xray из $XRAY_FORK_BIN"
+    elif xray_fork_wanted; then
+        echo "  [ВНИМАНИЕ] ядра-форка нет в $XRAY_FORK_BIN — нода пойдёт на Xray из образа"
+    fi
+    if (( ${#vols[@]} )); then
+        echo "    volumes:" >> /opt/remnanode/docker-compose.yml
+        for v in "${vols[@]}"; do
+            echo "      - $v" >> /opt/remnanode/docker-compose.yml
+        done
     fi
     node_dir_perms   # compose — 600 (внутри SECRET_KEY), владелец — $ADMIN_USER
     node_planned "передеплой ноды установщиком"
-    if ! ( cd /opt/remnanode && docker compose up -d ) >>"$SETUP_LOG" 2>&1; then
+    # --force-recreate: подменили бинарник ядра, а compose тот же — без
+    # пересоздания контейнер так и работал бы со старым файлом
+    local up_args=(up -d)
+    [[ -n "${RH_NODE_RECREATE:-}" ]] && up_args+=(--force-recreate)
+    if ! ( cd /opt/remnanode && docker compose "${up_args[@]}" ) >>"$SETUP_LOG" 2>&1; then
         echo "  [СБОЙ] docker compose up не отработал (см. $SETUP_LOG)"
         node_status
         return 1
@@ -2868,6 +2890,120 @@ comp_node_update() {
         echo "  Нода не установлена (/opt/remnanode/docker-compose.yml не найден)."
         return 1
     fi
+}
+
+# ===== lib/61-xrayfork.sh ==============================================
+# ##########################################################################
+#  ЯДРО XRAY НОДЫ
+#  Сборка Medium1992/Xray-core-fork вместо Xray, встроенного в образ ноды
+# ##########################################################################
+#
+# Форк — upstream Xray-core с добавками для сервера (регулятор окон HTTP/2 для
+# XHTTP, Mux.Cool поверх XHTTP и др.). Клиентам ничего менять не нужно.
+# Бинарник лежит рядом с compose ($XRAY_FORK_BIN) и подключается в контейнер
+# вместо /usr/local/bin/xray. Раньше его клали руками, и нода, поставленная
+# установщиком, оставалась на встроенном Xray — в панели это видно по версии
+# ядра без суффикса -h2Flow.
+
+xray_fork_wanted() {
+    [[ "${XRAY_FORK:-y}" =~ ^[Yy]$ ]] && return 0
+    return 1
+}
+
+xray_fork_arch() {
+    case "$(uname -m)" in
+        x86_64|amd64)  echo amd64 ;;
+        aarch64|arm64) echo arm64 ;;
+        *) return 1 ;;
+    esac
+    return 0
+}
+
+# Строка тома в compose — по ней проверяем, подключён ли форк
+xray_fork_mounted() {
+    grep -qE "^[[:space:]]*-[[:space:]]*$XRAY_FORK_BIN:/usr/local/bin/xray(:ro)?[[:space:]]*$" \
+        /opt/remnanode/docker-compose.yml 2>/dev/null && return 0
+    return 1
+}
+
+# Версия ядра, которую сейчас выполняет контейнер ноды
+xray_fork_running_version() {
+    docker exec remnanode /usr/local/bin/xray version 2>/dev/null | head -1 | awk '{print $2}'
+    return 0
+}
+
+# Скачать сборку $XRAY_FORK_TAG, сверить sha256 с sha256sums.txt того же
+# релиза, убедиться, что она запускается, и только тогда подменить файл.
+# Сбой на любом шаге оставляет прежний бинарник на месте.
+xray_fork_fetch() {
+    local arch url tmp want got ver
+    if ! arch=$(xray_fork_arch); then
+        echo "  [СБОЙ] архитектура $(uname -m): сборок форка под неё нет"
+        return 1
+    fi
+    if [[ ! "${XRAY_FORK_TAG:-}" =~ ^v[0-9A-Za-z._-]+$ ]]; then
+        echo "  [СБОЙ] XRAY_FORK_TAG='${XRAY_FORK_TAG:-}' — не похоже на тег релиза"
+        return 1
+    fi
+    url="https://github.com/$XRAY_FORK_REPO/releases/download/$XRAY_FORK_TAG"
+    tmp=$(mktemp -d)
+    ui_step_status "Ядро Xray: качаю $XRAY_FORK_TAG ($arch)"
+    if ! curl -fsSL --max-time 180 "$url/xray-linux-$arch" -o "$tmp/xray" \
+       || ! curl -fsSL --max-time 30 "$url/sha256sums.txt" -o "$tmp/sums"; then
+        rm -rf "$tmp"
+        echo "  [СБОЙ] не скачалась сборка $XRAY_FORK_TAG (см. $url)"
+        return 1
+    fi
+    want=$(awk -v f="xray-linux-$arch" '$2 == f || $2 == "*" f { print $1; exit }' "$tmp/sums")
+    got=$(sha256sum "$tmp/xray" | awk '{print $1}')
+    if [[ -z "$want" || "$want" != "$got" ]]; then
+        rm -rf "$tmp"
+        echo "  [СБОЙ] контрольная сумма не сошлась (ждал ${want:-нет в sha256sums.txt}, получил $got)"
+        return 1
+    fi
+    chmod 755 "$tmp/xray"
+    if ! ver=$("$tmp/xray" version 2>/dev/null | head -1 | awk '{print $2}') || [[ -z "$ver" ]]; then
+        rm -rf "$tmp"
+        echo "  [СБОЙ] скачанный бинарник не запускается"
+        return 1
+    fi
+    mkdir -p "$(dirname "$XRAY_FORK_BIN")"
+    install -o root -g root -m 755 "$tmp/xray" "$XRAY_FORK_BIN.new"
+    mv -f "$XRAY_FORK_BIN.new" "$XRAY_FORK_BIN"
+    rm -rf "$tmp"
+    echo "  Ядро Xray $ver ($XRAY_FORK_TAG) — в $XRAY_FORK_BIN, sha256 сверена"
+    return 0
+}
+
+# Шаг полной установки: только скачать. Подключит его comp_node, когда будет
+# писать compose (он идёт следом).
+comp_xray_fork() {
+    echo ">>> Ядро Xray (форк $XRAY_FORK_REPO)..."
+    if [[ -x "$XRAY_FORK_BIN" && -z "${RH_FORCE:-}" ]]; then
+        echo "  Уже лежит: $("$XRAY_FORK_BIN" version 2>/dev/null | head -1 | awk '{print $2}'). Обновить — меню, пункт 2 -> 30."
+        return 0
+    fi
+    xray_fork_fetch || return 1
+    return 0
+}
+
+# Из меню: скачать (заново) и пересоздать контейнер. Файл подключён одним
+# томом, и подмена его содержимого без пересоздания контейнера не видна, а
+# compose при этом не меняется — поэтому --force-recreate (RH_NODE_RECREATE).
+comp_xray_fork_menu() {
+    local RH_FORCE=1 RH_NODE_RECREATE=1
+    # Без local: выбор запоминается в install.conf (save_state после пункта меню)
+    XRAY_FORK=y
+    if [[ -z "${NONINTERACTIVE:-}" ]]; then
+        local t
+        read -ep "  Тег релиза [$XRAY_FORK_TAG]: " t
+        t=$(echo "$t" | tr -d '[:space:]')
+        [[ -n "$t" ]] && XRAY_FORK_TAG="$t"
+    fi
+    comp_xray_fork || return 1
+    comp_node || return 1
+    echo "  В контейнере сейчас: Xray $(xray_fork_running_version)"
+    return 0
 }
 
 # ===== lib/62-geodata.sh ===============================================
@@ -4083,9 +4219,11 @@ comp_psiphon() {
     if psiphon_active && [[ -z "${RH_FORCE:-}" ]]; then
         echo "  Уже установлен и работает — не переустанавливаю."
     else
-        # --impersonate: проверка Gemini ходит как браузер, и сторож сам уходит с выхода,
-        # где Google ставит капчу (без него такой выход держится часами)
-        local f args=(--no-http --bulk-test-mb 0 --impersonate)
+        # --impersonate-gemini: проверка Gemini ходит как браузер, и сторож сам уходит
+        # с выхода, где Google ставит капчу (без него такой выход держится часами).
+        # До vps-psiphon 1.5 флаг назывался --impersonate; теперь старое имя —
+        # отказ с выходом 1, и раньше «|| true» это скрывал: Psiphon не ставился.
+        local f rc=0 args=(--no-http --bulk-test-mb 0 --impersonate-gemini)
         [[ -n "$region" ]] && args+=(--region "$region")
         f=$(mktemp)
         if ! curl -fsSL --max-time 60 "$PSIPHON_URL" -o "$f" || ! bash -n "$f"; then
@@ -4093,8 +4231,11 @@ comp_psiphon() {
         fi
         echo "  Флаги: ${args[*]}"
         ui_step_status "Psiphon: ставлю и жду первый туннель"
-        bash "$f" "${args[@]}" </dev/null >>"$SETUP_LOG" 2>&1 || true
+        bash "$f" "${args[@]}" </dev/null >>"$SETUP_LOG" 2>&1 || rc=$?
         rm -f "$f"
+        if [[ "$rc" -ne 0 ]]; then
+            echo "  [ВНИМАНИЕ] установщик vps-psiphon вышел с кодом $rc (см. $SETUP_LOG)"
+        fi
     fi
     # Порог скорости в вотчдоге отключаем: на части нод он ложно браковал выходы
     if [[ -f /etc/default/vps-psiphon ]]; then
@@ -4312,6 +4453,7 @@ full_install() {
     xrayc_wanted && do_step "xray-клиент для Telegram" comp_xray_client || skip_step "xray-клиент для Telegram"
     # Telegram — до ноды: тогда сторож и плановые перезапуски работают с самого начала
     do_step "Telegram-уведомления" comp_telegram
+    xray_fork_wanted && do_step "Ядро Xray (форк)" comp_xray_fork || skip_step "Ядро Xray (форк)"
     do_step "Нода Remnanode" comp_node
     do_step "Сайт ноды в nginx" comp_web_site
     do_step "node-pull (сертификат и сайт с панели)" comp_node_pull
@@ -5103,6 +5245,27 @@ rh_check() {
             rhc_info "geo-базы: встроенные в образ ноды (свои не подключены)"
         fi
 
+        # Ядро Xray: форк из $XRAY_FORK_BIN или Xray из образа ноды
+        local rhc_xv rhc_fv
+        rhc_xv=$(docker exec remnanode /usr/local/bin/xray version 2>/dev/null | head -1 | awk '{print $2}')
+        if grep -qE "^[[:space:]]*-[[:space:]]*$XRAY_FORK_BIN:/usr/local/bin/xray" "$rhc_compose" 2>/dev/null; then
+            if [[ ! -x "$XRAY_FORK_BIN" ]]; then
+                rhc_bad "в compose подключено ядро $XRAY_FORK_BIN, а файла нет — Xray не стартует"
+                rhc_fix "ядро Xray: меню, пункт 2 -> 30"
+            else
+                rhc_fv=$("$XRAY_FORK_BIN" version 2>/dev/null | head -1 | awk '{print $2}')
+                rhc_ok "ядро Xray — форк ${rhc_fv:-?} (в контейнере: ${rhc_xv:-?})"
+                if [[ -n "$rhc_fv" && -n "$rhc_xv" && "$rhc_fv" != "$rhc_xv" ]]; then
+                    rhc_warn "файл ядра обновлён, а контейнер работает со старым — нужен перезапуск ноды"
+                    rhc_fix "ядро Xray: меню, пункт 2 -> 30"
+                fi
+                [[ "$XRAY_FORK_TAG" == "v${rhc_fv}" ]]                     || rhc_info "закреплённый в установщике тег — $XRAY_FORK_TAG"
+            fi
+        else
+            rhc_warn "ядро Xray из образа ноды (${rhc_xv:-?}), форк $XRAY_FORK_REPO не подключён"
+            rhc_fix "ядро Xray: меню, пункт 2 -> 30"
+        fi
+
         # Выходы для Xray: warp-native (интерфейс warp) и Psiphon (SOCKS)
         if [[ -d /opt/warp-native ]] || systemctl cat wg-quick@warp >/dev/null 2>&1; then
             if ip link show warp >/dev/null 2>&1 && systemctl is-active --quiet wg-quick@warp; then
@@ -5479,6 +5642,7 @@ components_menu() {
         echo "26) warp-native (WARP интерфейсом)  27) Psiphon (SOCKS5)"
         echo "28) Защита от проберов РКН (ipset, обновление раз в сутки)"
         echo "29) xray-клиент для Telegram (ноды в РФ, конфиг из подписки)"
+        echo "30) Ядро Xray ноды (форк $XRAY_FORK_REPO): поставить или обновить"
         echo "14) Защита диска          15) Обновить ноду  16) Статус ноды"
         echo "20) Обновить систему (apt upgrade + перезагрузка)"
         echo "--- Диагностика ---"
@@ -5514,6 +5678,7 @@ components_menu() {
             27) menu_step "Psiphon"               comp_psiphon_menu ;;
             28) menu_step "Защита от проберов РКН" comp_rkn_block_menu ;;
             29) menu_step "xray-клиент для Telegram" comp_xray_client_menu ;;
+            30) menu_step "Ядро Xray ноды"         comp_xray_fork_menu ;;
              0) return ;;
              *) echo "Нет такого пункта." ;;
         esac
