@@ -106,6 +106,7 @@ sudo bash /tmp/setup.sh --repair    # починка без вопросов
 28) Защита от проберов РКН (ipset, обновление раз в сутки)
 29) xray-клиент для Telegram (ноды в РФ, конфиг из подписки)
 30) Ядро Xray ноды (форк): поставить или обновить
+31) Проверка выходов для мониторинга (WARP, warp-cli, Psiphon)
 14) Защита диска          15) Обновить ноду  16) Статус ноды
 20) Обновить систему (apt upgrade + перезагрузка)
 17) bench.sh   18) ipregion   19) censorcheck
@@ -139,6 +140,7 @@ sudo bash /tmp/setup.sh --repair    # починка без вопросов
 | Docker | `daemon.json`: ротация логов 10 МБ × 3; журнал systemd — до 1 ГБ |
 | Нода | `/opt/remnanode/docker-compose.yml`, network_mode host, каталог `/opt/remnanode/geodata` подключён целиком с записью; владелец каталога ноды — админ-учётка |
 | Geo-базы | установщик кладёт их один раз (с проверкой sha256). Дальше обновляет ядро Xray по блоку `geodata` в конфиг-профиле панели: качает рядом, переименовывает на место и перечитывает без перезапуска. Блок установщик печатает в конце шага, вставить его в профиль нужно самому. Возраст баз раз в 15 минут уходит в node_exporter (`/etc/cron.d/rwmon-geodata`) — мониторинг предупредит, если базы перестали обновляться |
+| Проверка выходов | раз в минуту cron (`/etc/cron.d/rwmon-egress`, скрипт `/usr/local/sbin/rwmon-egress`) ходит в Cloudflare trace через каждый выход, который есть на ноде: интерфейс `warp`, SOCKS warp-cli (6000), SOCKS Psiphon (1080) и напрямую. Результат — работает ли, IP и страна выхода, через Cloudflare ли, задержка — уходит в node_exporter (`rwmon-egress.prom`), мониторинг шлёт алерт «Выход не работает на ноде». Меню: 2 → 31 |
 | Сайт | Reality: `stub.conf` (self-steal на 127.0.0.1:9443, PROXY protocol). CDN: `<домен>.conf` (443, сайт + XHTTP в Xray) |
 | node-pull | `/usr/local/sbin/node-pull`, ключи в `/etc/node-pull`, `node-pull.timer` |
 | Уведомления | `/usr/local/sbin/remnawave-notify` (тот же скрипт, что на панели), `/etc/remnawave-notify.env`, `remnawave-notify-watch.service`, `@reboot`, PAM |
