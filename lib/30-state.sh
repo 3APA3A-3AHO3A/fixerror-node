@@ -72,6 +72,16 @@ detect_existing_setup() {
             [[ "$(basename "$f")" == "stub.conf" ]] && NODE_ROLE="reality"
         done
     fi
+    # Имена self-steal — из опубликованного stub.conf (ноды без install.conf)
+    if [[ -z "${STUB_NAMES:-}" && -f "$NGINX_ENABLED/stub.conf" ]]; then
+        STUB_NAMES=$(awk '/^[[:space:]]*server_name[[:space:]]/ && $2 != "_;" {sub(/^[[:space:]]*server_name[[:space:]]+/, ""); sub(/;.*/, ""); print; exit}' \
+                     "$NGINX_ENABLED/stub.conf" 2>/dev/null || true)
+    fi
+    # Порт SSH панели — из уже записанного скрипта node-pull
+    if [[ -z "${PANEL_SSH_PORT:-}" && -f "$NODE_PULL_BIN" ]]; then
+        v=$(grep -m1 -E '^PORT=[0-9]+$' "$NODE_PULL_BIN" | cut -d= -f2 || true)
+        [[ -n "$v" ]] && PANEL_SSH_PORT="$v"
+    fi
 
     # Порт SSH и админ-учётка — из живой конфигурации
     if [[ -z "${SSH_PORT_DETECTED:-}" ]]; then
@@ -124,7 +134,7 @@ save_state() {
     {
         for _v in PANEL_IP MONITOR_IP PANEL_HOSTKEY REMNA_SECRET REMNANODE_VERSION SERVER_LABEL \
                   NODE_ROLE STUB_NAMES CDN_DOMAIN CDN_PATH CDN_XHTTP_PORT MTU_MODE UFW_EXTRA_PORTS \
-                  SSH_PUBLIC_KEY SSH_EXTRA_KEYS SSH_PORT ADMIN_USER \
+                  SSH_PUBLIC_KEY SSH_EXTRA_KEYS SSH_PORT ADMIN_USER PANEL_SSH_PORT \
                   AGENT_USER AGENT_SSH_KEYS GEODATA RKN_BLOCK RKN_ALLOW INSTALL_WARP INSTALL_WARP_NATIVE \
                   INSTALL_PSIPHON PSIPHON_REGION INSTALL_SPEEDTEST SETUP_TG \
                   INSTALL_XRAY_CLIENT XRAY_SUB_URL XRAY_FORK XRAY_FORK_TAG \

@@ -26,7 +26,6 @@ full_install() {
             AGENT_SSH_KEYS=""; GEODATA=""; RKN_BLOCK=""; RKN_ALLOW=""; INSTALL_WARP_NATIVE=""; INSTALL_PSIPHON=""; PSIPHON_REGION=""
             INSTALL_XRAY_CLIENT=""; XRAY_SUB_URL=""
             REMNANODE_VERSION=""
-            SSH_PORT="8422"; ADMIN_USER="vadim"
             SETUP_TG=""; TG_BOT_TOKEN=""; TG_CHAT_ID=""; TG_TOPIC_ID=""; TG_PROXY=""
         else
             ROLE_ASKED=1

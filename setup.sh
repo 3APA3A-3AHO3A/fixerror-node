@@ -53,8 +53,10 @@ NOTIFY_WATCH_UNIT="/etc/systemd/system/remnawave-notify-watch.service"
 NOTIFY_CRON="/etc/cron.d/remnawave-notify"
 SETUP_LOG="/var/log/node-setup.log"
 REPORT_FILE="/root/node-install-report.txt"
-SSH_PORT="${SSH_PORT:-8422}"
-ADMIN_USER="${ADMIN_USER:-vadim}"
+# Учётка и порт SSH не зашиты: их задаёт файл ответов, сохранённая установка
+# или ответ на вопрос. Пустой порт — установщик предложит случайный.
+SSH_PORT="${SSH_PORT:-}"
+ADMIN_USER="${ADMIN_USER:-}"
 # Каталоги nginx — переменными, чтобы тесты могли подставить временное дерево
 NGINX_AVAIL="/etc/nginx/sites-available"
 NGINX_ENABLED="/etc/nginx/sites-enabled"
@@ -100,7 +102,7 @@ RKN_LISTS="government_networks.list antiscanner.list skipa.list"
 UFW_BEFORE6="/etc/ufw/before6.rules"
 # Сети CDN-провайдера по умолчанию: на CDN-нодах клиенты приходят с них, и
 # если списки РКН их когда-нибудь заденут, нода останется без клиентов
-CDN_RKN_ALLOW_DEFAULT="188.72.110.0/22"
+CDN_RKN_ALLOW_DEFAULT="${CDN_RKN_ALLOW_DEFAULT:-}"   # задаётся в файле ответов (CDN_RKN_ALLOW_DEFAULT)
 # Свой xray-клиент на нодах в РФ: через него ходят Telegram-уведомления ноды
 # (api.telegram.org из РФ закрыт). Конфиг — «Автовыбор» из подписки FixErrorVPN,
 # обновляется таймером. Слушает только 127.0.0.1.
@@ -123,10 +125,11 @@ NODE_PULL_USER="node-pull"
 NODE_PULL_BUNDLE="/var/lib/node-pull/bundle.tar.gz"   # путь к набору на панели
 NGINX_SSL="/etc/nginx/ssl"
 STUB_ROOT="/var/www/stub"
-# Сайт на Reality-нодах: имена, на которые отвечает self-steal
-STUB_NAMES_DEFAULT="check.safeline24.com gateway.safeline24.com"
+# Сайт на Reality-нодах: имена, на которые отвечает self-steal.
+# Своих доменов в скрипте нет: STUB_NAMES задаётся в файле ответов или вопросом.
+STUB_NAMES_DEFAULT=""
 # CDN-нода: путь и порт XHTTP за CDN
-CDN_PATH_DEFAULT="/api/v1/stream/"
+CDN_PATH_DEFAULT=""            # путь XHTTP за CDN — только из файла ответов или вопроса
 CDN_XHTTP_PORT_DEFAULT="4443"
 # Шаблоны, общие для всех нод
 SYSCTL_FILE="/etc/sysctl.d/99-vpn-tune.conf"
@@ -678,7 +681,7 @@ ask_secret() {
 }
 
 # --- Имя ноды ---------------------------------------------------------------
-# Как ноду зовут в Telegram и в строке ключа на панели: «Finland 3 hshp».
+# Как ноду зовут в Telegram и в строке ключа на панели: «Finland 1».
 # Нужно всегда: по этому имени строка node-pull на панели отличается от других.
 validate_node_label() {
     SERVER_LABEL=$(printf '%s' "${SERVER_LABEL:-}" | tr -d '"\\`$\r\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
@@ -689,7 +692,7 @@ validate_node_label() {
 ask_node_label() {
     while ! validate_node_label; do
         [[ -n "$NONINTERACTIVE" ]] && { echo "  [СБОЙ] SERVER_LABEL в конфиге не задан (или длиннее 48 символов)"; return 1; }
-        read -ep "Имя ноды для Telegram и панели (например, Finland 3 hshp): " SERVER_LABEL
+        read -ep "Имя ноды для Telegram и панели (например, Finland 1): " SERVER_LABEL
     done
     return 0
 }
@@ -702,7 +705,10 @@ validate_role() {
     [[ -z "$NODE_ROLE" ]] && NODE_ROLE="reality"
     [[ "$NODE_ROLE" == "reality" || "$NODE_ROLE" == "cdn" ]] || return 1
     STUB_NAMES=$(printf '%s' "${STUB_NAMES:-$STUB_NAMES_DEFAULT}" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')
-    [[ "$STUB_NAMES" =~ ^[a-zA-Z0-9.\ -]+$ ]] || return 1
+    # Имена self-steal нужны Reality-ноде; своих доменов в скрипте нет
+    if [[ "$NODE_ROLE" == "reality" || -n "$STUB_NAMES" ]]; then
+        [[ "$STUB_NAMES" =~ ^[a-zA-Z0-9.\ -]+$ ]] || return 1
+    fi
     CDN_PATH="${CDN_PATH:-$CDN_PATH_DEFAULT}"
     CDN_XHTTP_PORT="${CDN_XHTTP_PORT:-$CDN_XHTTP_PORT_DEFAULT}"
     if [[ "$NODE_ROLE" == "cdn" ]]; then
@@ -717,7 +723,7 @@ validate_role() {
 ask_role() {
     if [[ -n "$NONINTERACTIVE" ]]; then
         validate_role && return 0
-        echo "  [СБОЙ] NODE_ROLE должен быть reality или cdn; для cdn нужны CDN_DOMAIN, CDN_PATH (/…/), CDN_XHTTP_PORT"
+        echo "  [СБОЙ] NODE_ROLE должен быть reality или cdn; для reality нужны STUB_NAMES, для cdn — CDN_DOMAIN, CDN_PATH (/…/), CDN_XHTTP_PORT"
         return 1
     fi
     local r
@@ -731,17 +737,24 @@ ask_role() {
     validate_role || true
     if [[ "$NODE_ROLE" == "cdn" ]]; then
         while ! validate_role; do
-            read -ep "Домен origin за CDN (например, origin.safeline24.com) [${CDN_DOMAIN:-}]: " r || r=""
+            read -ep "Домен origin за CDN (например, origin.example.com) [${CDN_DOMAIN:-}]: " r || r=""
             r=$(echo "$r" | tr -d '[:space:]'); [[ -n "$r" ]] && CDN_DOMAIN="$r"
             read -ep "Путь XHTTP [${CDN_PATH}]: " r || r=""
             r=$(echo "$r" | tr -d '[:space:]'); [[ -n "$r" ]] && CDN_PATH="$r"
             read -ep "Порт XHTTP в Xray (127.0.0.1) [${CDN_XHTTP_PORT}]: " r || r=""
             r=$(echo "$r" | tr -d '[:space:]'); [[ -n "$r" ]] && CDN_XHTTP_PORT="$r"
-            validate_role || echo -e "\e[31m[Ошибка]\e[0m Домен вида origin.example.com, путь вида /api/v1/stream/, порт 1–65535."
+            validate_role || echo -e "\e[31m[Ошибка]\e[0m Домен вида origin.example.com, путь вида /path/, порт 1–65535."
         done
     elif [[ "$NODE_ROLE" != "reality" ]]; then
         echo "  Неизвестная роль «$NODE_ROLE» — ставлю reality."
         NODE_ROLE="reality"
+    fi
+    if [[ "$NODE_ROLE" == "reality" ]]; then
+        while ! validate_role; do
+            read -ep "Имена сайта для self-steal через пробел (например, www.example.com) [${STUB_NAMES:-}]: " r || r=""
+            r=$(printf '%s' "$r" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//'); [[ -n "$r" ]] && STUB_NAMES="$r"
+            validate_role || echo -e "\e[31m[Ошибка]\e[0m Нужно хотя бы одно имя: латиница, цифры, точки и дефисы."
+        done
     fi
     ROLE_ASKED=1
     return 0
@@ -879,16 +892,29 @@ ask_agent_key() {
 # --- Имя админ-учётки и порт SSH -------------------------------------------
 # Проверка значений, пришедших из окружения/конфига (неинтерактивный режим).
 validate_ssh_params() {
+    # Своих имён и портов в скрипте нет: пустое или неверное значение даёт
+    # нейтральное — учётку admin и случайный высокий порт (оба видны в итоге).
     ADMIN_USER=$(echo "${ADMIN_USER:-}" | tr -d '[:space:]')
     if [[ ! "$ADMIN_USER" =~ ^[a-z_][a-z0-9_-]*$ ]] || [[ "$ADMIN_USER" == "root" ]] || (( ${#ADMIN_USER} > 32 )); then
-        [[ -n "$ADMIN_USER" ]] && echo "  [ВНИМАНИЕ] Некорректное ADMIN_USER='$ADMIN_USER' — использую 'vadim'."
-        ADMIN_USER="vadim"
+        [[ -n "$ADMIN_USER" ]] && echo "  [ВНИМАНИЕ] Некорректное ADMIN_USER='$ADMIN_USER' — использую 'admin'."
+        ADMIN_USER="admin"
     fi
     SSH_PORT=$(echo "${SSH_PORT:-}" | tr -d '[:space:]')
     if [[ ! "$SSH_PORT" =~ ^[0-9]+$ ]] || (( SSH_PORT < 1 || SSH_PORT > 65535 )); then
-        [[ -n "$SSH_PORT" ]] && echo "  [ВНИМАНИЕ] Некорректный SSH_PORT='$SSH_PORT' — использую 8422."
-        SSH_PORT="8422"
+        [[ -n "$SSH_PORT" ]] && echo "  [ВНИМАНИЕ] Некорректный SSH_PORT='$SSH_PORT' — выбираю случайный."
+        SSH_PORT=$(random_ssh_port)
     fi
+    return 0
+}
+
+# Случайный порт SSH из 20000–59999, не совпадающий с портами ноды
+random_ssh_port() {
+    local p
+    while true; do
+        p=$(( 20000 + RANDOM % 40000 ))
+        [[ " $NODE_PORT $WARP_PORT $SELFSTEAL_PORT $PSIPHON_PORT ${CDN_XHTTP_PORT:-} " == *" $p "* ]] || break
+    done
+    echo "$p"
     return 0
 }
 
@@ -1015,12 +1041,12 @@ ask_telegram() {
 }
 
 # Ссылка подписки FixErrorVPN для xray-клиента (ключ сервисного пользователя,
-# например MONITORING). Проверяется только вид: https://…
+# у которого есть доступ к нужным хостам). Проверяется только вид: https://…
 ask_xray_sub() {
     XRAY_SUB_URL=$(printf '%s' "${XRAY_SUB_URL:-}" | tr -d '[:space:]')
     while [[ ! "$XRAY_SUB_URL" =~ ^https://[^/]+/.+ ]]; do
         [[ -n "$NONINTERACTIVE" ]] && { echo "  [СБОЙ] XRAY_SUB_URL в конфиге не задан или некорректен"; return 1; }
-        echo "  Ссылка подписки FixErrorVPN сервисного пользователя (например, MONITORING):"
+        echo "  Ссылка подписки FixErrorVPN сервисного пользователя:"
         read -ep "  https://…: " XRAY_SUB_URL || return 1
         XRAY_SUB_URL=$(printf '%s' "$XRAY_SUB_URL" | tr -d '[:space:]')
     done
@@ -1031,15 +1057,16 @@ ask_xray_sub() {
 # «-» — не добавлять ничего.
 ask_cdn_allow() {
     [[ "${NODE_ROLE:-reality}" == "cdn" ]] && rkn_block_enabled || return 0
-    [[ " ${RKN_ALLOW:-} " == *" $CDN_RKN_ALLOW_DEFAULT "* ]] && return 0
+    [[ -n "$CDN_RKN_ALLOW_DEFAULT" && " ${RKN_ALLOW:-} " == *" $CDN_RKN_ALLOW_DEFAULT "* ]] && return 0
     local a=""
     if [[ -z "$NONINTERACTIVE" && -z "${CDN_ALLOW_ASKED:-}" ]]; then
-        read -ep "Сети CDN-провайдера, которые защита от проберов не тронет (Enter — $CDN_RKN_ALLOW_DEFAULT, «-» — никакие): " a || a=""
+        read -ep "Сети CDN-провайдера, которые защита от проберов не тронет (Enter — ${CDN_RKN_ALLOW_DEFAULT:-никакие}, «-» — никакие): " a || a=""
     fi
     CDN_ALLOW_ASKED=1
     a=$(printf '%s' "$a" | tr -s '[:space:],' ' ' | sed 's/^ //; s/ $//')
     [[ "$a" == "-" ]] && return 0
     [[ -z "$a" ]] && a="$CDN_RKN_ALLOW_DEFAULT"
+    [[ -z "$a" ]] && return 0
     RKN_ALLOW=$(printf '%s %s' "${RKN_ALLOW:-}" "$a" | sed 's/^ //')
     return 0
 }
@@ -1119,6 +1146,16 @@ detect_existing_setup() {
             [[ "$(basename "$f")" == "stub.conf" ]] && NODE_ROLE="reality"
         done
     fi
+    # Имена self-steal — из опубликованного stub.conf (ноды без install.conf)
+    if [[ -z "${STUB_NAMES:-}" && -f "$NGINX_ENABLED/stub.conf" ]]; then
+        STUB_NAMES=$(awk '/^[[:space:]]*server_name[[:space:]]/ && $2 != "_;" {sub(/^[[:space:]]*server_name[[:space:]]+/, ""); sub(/;.*/, ""); print; exit}' \
+                     "$NGINX_ENABLED/stub.conf" 2>/dev/null || true)
+    fi
+    # Порт SSH панели — из уже записанного скрипта node-pull
+    if [[ -z "${PANEL_SSH_PORT:-}" && -f "$NODE_PULL_BIN" ]]; then
+        v=$(grep -m1 -E '^PORT=[0-9]+$' "$NODE_PULL_BIN" | cut -d= -f2 || true)
+        [[ -n "$v" ]] && PANEL_SSH_PORT="$v"
+    fi
 
     # Порт SSH и админ-учётка — из живой конфигурации
     if [[ -z "${SSH_PORT_DETECTED:-}" ]]; then
@@ -1171,7 +1208,7 @@ save_state() {
     {
         for _v in PANEL_IP MONITOR_IP PANEL_HOSTKEY REMNA_SECRET REMNANODE_VERSION SERVER_LABEL \
                   NODE_ROLE STUB_NAMES CDN_DOMAIN CDN_PATH CDN_XHTTP_PORT MTU_MODE UFW_EXTRA_PORTS \
-                  SSH_PUBLIC_KEY SSH_EXTRA_KEYS SSH_PORT ADMIN_USER \
+                  SSH_PUBLIC_KEY SSH_EXTRA_KEYS SSH_PORT ADMIN_USER PANEL_SSH_PORT \
                   AGENT_USER AGENT_SSH_KEYS GEODATA RKN_BLOCK RKN_ALLOW INSTALL_WARP INSTALL_WARP_NATIVE \
                   INSTALL_PSIPHON PSIPHON_REGION INSTALL_SPEEDTEST SETUP_TG \
                   INSTALL_XRAY_CLIENT XRAY_SUB_URL XRAY_FORK XRAY_FORK_TAG \
@@ -3409,7 +3446,8 @@ comp_xray_client_menu() { INSTALL_XRAY_CLIENT="y"; comp_xray_client || return 1;
 #
 # Строку на панель добавляет человек: установщик печатает её готовой.
 
-PANEL_SSH_PORT="${PANEL_SSH_PORT:-8422}"
+# Порт SSH панели для node-pull. Пусто — такой же, как SSH_PORT нод.
+PANEL_SSH_PORT="${PANEL_SSH_PORT:-}"
 
 web_site_file() {
     if [[ "${NODE_ROLE:-reality}" == "cdn" ]]; then
@@ -3420,7 +3458,7 @@ web_site_file() {
     return 0
 }
 
-# Общий хвост: сайт утилит, как safeline24.com на панели
+# Общий хвост: сайт утилит, как на самой панели
 web_render_site_body() {
     cat <<'EOF'
     root /var/www/stub;
@@ -3645,7 +3683,7 @@ node_pull_write_script() {
 # Ключ и ключ хоста панели — в /etc/node-pull. Сайт — /var/www/stub, сертификат — /etc/nginx/ssl.
 set -u
 PANEL=$PANEL_IP
-PORT=$PANEL_SSH_PORT
+PORT=${PANEL_SSH_PORT:-$SSH_PORT}
 C=$NODE_PULL_DIR
 SSL=$NGINX_SSL
 WWW=$STUB_ROOT
@@ -3765,12 +3803,12 @@ node_pull_key() {
 # по дороге не принять). Иначе спрашиваем у самой панели и печатаем отпечаток,
 # чтобы человек сверил его с панелью.
 node_pull_known_hosts() {
-    local kh="$NODE_PULL_DIR/known_hosts" host="[$PANEL_IP]:$PANEL_SSH_PORT" line
+    local kh="$NODE_PULL_DIR/known_hosts" host="[$PANEL_IP]:${PANEL_SSH_PORT:-$SSH_PORT}" line
     if [[ -n "${PANEL_HOSTKEY:-}" ]]; then
         line="$host $(awk '{print $1, $2}' <<< "$PANEL_HOSTKEY")"
     else
-        line=$(ssh-keyscan -T 10 -p "$PANEL_SSH_PORT" -t ed25519 "$PANEL_IP" 2>/dev/null | grep -v '^#' | head -1)
-        [[ -n "$line" ]] || { echo "  [СБОЙ] панель $PANEL_IP:$PANEL_SSH_PORT не ответила на ssh-keyscan"; return 1; }
+        line=$(ssh-keyscan -T 10 -p "${PANEL_SSH_PORT:-$SSH_PORT}" -t ed25519 "$PANEL_IP" 2>/dev/null | grep -v '^#' | head -1)
+        [[ -n "$line" ]] || { echo "  [СБОЙ] панель $PANEL_IP:${PANEL_SSH_PORT:-$SSH_PORT} не ответила на ssh-keyscan"; return 1; }
         PANEL_HOSTKEY_FP=$(ssh-keygen -lf <(echo "$line") 2>/dev/null | awk '{print $2}')
         echo "  Ключ сервера панели получен у неё самой: $PANEL_HOSTKEY_FP"
         echo "  Сверьте на панели: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub"
@@ -3793,7 +3831,7 @@ node_pull_panel_line() {
 # Пускает ли панель уже этот ключ. Без node-pull: тот при неудаче пишет в
 # Telegram, а первая неудача до добавления строки — штатная.
 node_pull_allowed() {
-    ssh -p "$PANEL_SSH_PORT" -i "$NODE_PULL_DIR/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+    ssh -p "${PANEL_SSH_PORT:-$SSH_PORT}" -i "$NODE_PULL_DIR/key" -o IdentitiesOnly=yes -o BatchMode=yes \
         -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$NODE_PULL_DIR/known_hosts" \
         -o ConnectTimeout=15 -o LogLevel=ERROR "$NODE_PULL_USER@$PANEL_IP" 2>/dev/null | head -c 2 | grep -q .
 }
@@ -4328,7 +4366,6 @@ full_install() {
             AGENT_SSH_KEYS=""; GEODATA=""; RKN_BLOCK=""; RKN_ALLOW=""; INSTALL_WARP_NATIVE=""; INSTALL_PSIPHON=""; PSIPHON_REGION=""
             INSTALL_XRAY_CLIENT=""; XRAY_SUB_URL=""
             REMNANODE_VERSION=""
-            SSH_PORT="8422"; ADMIN_USER="vadim"
             SETUP_TG=""; TG_BOT_TOKEN=""; TG_CHAT_ID=""; TG_TOPIC_ID=""; TG_PROXY=""
         else
             ROLE_ASKED=1
@@ -5339,7 +5376,7 @@ rh_check() {
             rhc_pp=$(grep -m1 '^PANEL=' "$NODE_PULL_BIN" | cut -d= -f2)
             rhc_pport=$(grep -m1 '^PORT=' "$NODE_PULL_BIN" | cut -d= -f2)
             rhc_info "проверяю, пускает ли панель $rhc_pp ключ этой ноды..."
-            if ssh -p "${rhc_pport:-8422}" -i "$NODE_PULL_DIR/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+            if ssh -p "${rhc_pport:-22}" -i "$NODE_PULL_DIR/key" -o IdentitiesOnly=yes -o BatchMode=yes \
                    -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$NODE_PULL_DIR/known_hosts" \
                    -o ConnectTimeout=15 -o LogLevel=ERROR "$NODE_PULL_USER@$rhc_pp" 2>/dev/null | head -c 2 | grep -q .; then
                 rhc_ok "панель отдаёт набор этой ноде"

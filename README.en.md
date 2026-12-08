@@ -38,16 +38,18 @@ Unattended, with an answers file (see [config.example.conf](config.example.conf)
 sudo bash /tmp/setup.sh /root/node.conf
 ```
 
+The script has no service-specific domains, networks, account names or ports built in. They come from the answers file (`STUB_NAMES`, `CDN_PATH`, `CDN_RKN_ALLOW_DEFAULT`, `ADMIN_USER`, `SSH_PORT`, `PANEL_SSH_PORT`); keep it to yourself, not in the repository. On an installed node they are read from `/etc/fixerror-node/install.conf` and from the server itself.
+
 ### What it asks
 
 | What | Example |
 |---|---|
 | Panel IP | 203.0.113.10 |
 | Node SECRET_KEY from the panel | — |
-| Node name (Telegram and the panel line) | Finland 3 hshp |
+| Node name (Telegram and the panel line) | Finland 1 |
 | Node role | `reality` (regular) or `cdn` (origin behind a CDN: domain, XHTTP path and port) |
 | Node image version | Enter means latest |
-| Account, password, SSH port | vadim, random, 8422 |
+| Account, password, SSH port | `admin` by default, random password, random port 20000–59999 |
 | SSH public key and extra keys | — |
 | AI agent key | Enter means no agent |
 | WARP, warp-native, Psiphon, Speedtest, geo databases, protection from RKN probers | yes by default |
@@ -56,11 +58,11 @@ sudo bash /tmp/setup.sh /root/node.conf
 
 ## After install: the node key on the panel
 
-The `*.safeline24.com` certificate and the tools site sit on the panel in `/var/lib/node-pull/bundle.tar.gz`. The node fetches that bundle over SSH with its own key. The installer creates the key; you add the matching line on the panel. The report prints it ready to paste:
+The wildcard certificate of your domain and the tools site sit on the panel in `/var/lib/node-pull/bundle.tar.gz`. The node fetches that bundle over SSH with its own key. The installer creates the key; you add the matching line on the panel. The report prints it ready to paste:
 
 ```bash
 # on the panel
-echo 'restrict,from="NODE_IP",command="/bin/cat /var/lib/node-pull/bundle.tar.gz" ssh-ed25519 AAAA... node-pull Finland 3 hshp' \
+echo 'restrict,from="NODE_IP",command="/bin/cat /var/lib/node-pull/bundle.tar.gz" ssh-ed25519 AAAA... node-pull Finland 1' \
   | sudo tee -a /var/lib/node-pull/.ssh/authorized_keys
 # on the node
 sudo node-pull        # → "обновлено: сертификат сайт"
@@ -103,12 +105,12 @@ Repair never touches the firewall or the nginx site config, and never reboots. T
 
 | What | How |
 |---|---|
-| SSH | `/etc/ssh/sshd_config.d/00-hardening.conf`: port 8422, root and passwords off, agent and TCP forwarding off, verbose login log (`LogLevel VERBOSE`). `Port` is written only if the main `sshd_config` lacks it: two identical `Port` lines cause "Address already in use" |
-| UFW | 8422/tcp, 80/tcp, 443/tcp, 443/udp; 2222/tcp from the panel IP only; 9100/tcp (node_exporter) from `MONITOR_IP` only (empty means the panel IP); plus `UFW_EXTRA_PORTS`. SSH uses allow, not limit: limit cuts off agents that open many short sessions, brute force is impossible anyway (keys only), and fail2ban handles the rest |
+| SSH | `/etc/ssh/sshd_config.d/00-hardening.conf`: port from `SSH_PORT`, root and passwords off, agent and TCP forwarding off, verbose login log (`LogLevel VERBOSE`). `Port` is written only if the main `sshd_config` lacks it: two identical `Port` lines cause "Address already in use" |
+| UFW | `SSH_PORT`/tcp, 80/tcp, 443/tcp, 443/udp; 2222/tcp from the panel IP only; 9100/tcp (node_exporter) from `MONITOR_IP` only (empty means the panel IP); plus `UFW_EXTRA_PORTS`. SSH uses allow, not limit: limit cuts off agents that open many short sessions, brute force is impossible anyway (keys only), and fail2ban handles the rest |
 | Torrents | 6 `-m string` rules in `/etc/ufw/before.rules`, placed before ESTABLISHED |
 | RKN probers | see below |
 | fail2ban | sshd: 4 tries → 24 h ban; recidive: 1 week |
-| sysctl | `/etc/sysctl.d/99-vpn-tune.conf`: BBR/fq, 16 MB buffers, conntrack 262144, reserved ports 8422, 2222, 9443, 6000, IPv6 off |
+| sysctl | `/etc/sysctl.d/99-vpn-tune.conf`: BBR/fq, 16 MB buffers, conntrack 262144, reserved ports `SSH_PORT`, 2222, 9443, 6000, IPv6 off |
 | MTU | path measured with don't-fragment pings; below 1500 it is pinned by `mtu-<iface>` and set in `daemon.json` |
 | Docker | `daemon.json`: log rotation 10 MB × 3; systemd journal capped at 1 GB |
 | Node | `/opt/remnanode/docker-compose.yml`, host network, the `/opt/remnanode/geodata` directory mounted whole and writable; the node directory belongs to the admin account |
@@ -124,14 +126,14 @@ Repair never touches the firewall or the nginx site config, and never reboots. T
 DPI probers and scanners connect to a node like clients and recognise a VPN by its answer. The node does not answer them: inbound connections from government and scanner networks are dropped. The networks come from three lists of [shadow-netlab/traffic-guard-lists](https://github.com/shadow-netlab/traffic-guard-lists): `government_networks`, `antiscanner`, `skipa` (about 2,900 IPv4 and 30 IPv6 networks). These are the same lists rkn-guard uses, without its program and panel: just ipset and a ufw rule.
 
 - Only **new** inbound connections are dropped. Replies to connections the node opened itself pass, so clients on nodes that send all traffic through the VPN can still open government sites.
-- The panel IP is never blocked. On CDN nodes the installer also exempts the CDN provider networks (`188.72.110.0/22` by default, can be changed), because clients arrive from there. Your own exceptions (e.g. a Russian server that forwards traffic to the node) go into `/etc/fixerror-node/rkn-allow.txt`, one per line; then run `sudo rkn-block`. At install time they can be set in `RKN_ALLOW`.
+- The panel IP is never blocked. On CDN nodes the installer also exempts the CDN provider networks from `CDN_RKN_ALLOW_DEFAULT` (none are built in: set them in the answers file or at install time), because clients arrive from there. Your own exceptions (e.g. a Russian server that forwards traffic to the node) go into `/etc/fixerror-node/rkn-allow.txt`, one per line; then run `sudo rkn-block`. At install time they can be set in `RKN_ALLOW`.
 - Updates: `/usr/local/sbin/rkn-block` + `rkn-block.timer`, daily at 02:30 UTC ± 1 h. A broken list (fewer than 500 networks), a failed download and networks wider than /16 are rejected: the sets stay as they were, and the failure is reported to Telegram at most once a day.
 - After a reboot the sets are restored from a saved copy before ufw starts (`rkn-block-restore.service`, drop-in `ufw.service.d/rkn-block.conf`). Otherwise a rule that refers to a missing set would stop ufw from starting.
 - To see what would go into the sets without changing anything: `sudo rkn-block --print`. To turn it off: menu item 2 → 28 → 2.
 
 ### Own xray client for Telegram (Russian nodes)
 
-api.telegram.org is blocked from Russia, so node notifications go through a separate xray. The installer asks whether to install it (no by default) and asks for a FixErrorVPN subscription link of a service user (e.g. MONITORING).
+api.telegram.org is blocked from Russia, so node notifications go through a separate xray. The installer asks whether to install it (no by default) and asks for a FixErrorVPN subscription link of a service user.
 
 - Xray comes from the official XTLS release, checked against its SHA-256. It listens only on `127.0.0.1:10808` (socks) and `10809` (http); `TG_PROXY` defaults to `socks5h://127.0.0.1:10808`.
 - The config is "Автовыбор" (AutoBalancer template) from the subscription: Russian traffic goes direct, everything else via the best live server. `xray-sub-update.timer` refreshes it every 6 hours and 5 minutes after boot.

@@ -25,7 +25,7 @@ ask_secret() {
 }
 
 # --- Имя ноды ---------------------------------------------------------------
-# Как ноду зовут в Telegram и в строке ключа на панели: «Finland 3 hshp».
+# Как ноду зовут в Telegram и в строке ключа на панели: «Finland 1».
 # Нужно всегда: по этому имени строка node-pull на панели отличается от других.
 validate_node_label() {
     SERVER_LABEL=$(printf '%s' "${SERVER_LABEL:-}" | tr -d '"\\`$\r\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
@@ -36,7 +36,7 @@ validate_node_label() {
 ask_node_label() {
     while ! validate_node_label; do
         [[ -n "$NONINTERACTIVE" ]] && { echo "  [СБОЙ] SERVER_LABEL в конфиге не задан (или длиннее 48 символов)"; return 1; }
-        read -ep "Имя ноды для Telegram и панели (например, Finland 3 hshp): " SERVER_LABEL
+        read -ep "Имя ноды для Telegram и панели (например, Finland 1): " SERVER_LABEL
     done
     return 0
 }
@@ -49,7 +49,10 @@ validate_role() {
     [[ -z "$NODE_ROLE" ]] && NODE_ROLE="reality"
     [[ "$NODE_ROLE" == "reality" || "$NODE_ROLE" == "cdn" ]] || return 1
     STUB_NAMES=$(printf '%s' "${STUB_NAMES:-$STUB_NAMES_DEFAULT}" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//')
-    [[ "$STUB_NAMES" =~ ^[a-zA-Z0-9.\ -]+$ ]] || return 1
+    # Имена self-steal нужны Reality-ноде; своих доменов в скрипте нет
+    if [[ "$NODE_ROLE" == "reality" || -n "$STUB_NAMES" ]]; then
+        [[ "$STUB_NAMES" =~ ^[a-zA-Z0-9.\ -]+$ ]] || return 1
+    fi
     CDN_PATH="${CDN_PATH:-$CDN_PATH_DEFAULT}"
     CDN_XHTTP_PORT="${CDN_XHTTP_PORT:-$CDN_XHTTP_PORT_DEFAULT}"
     if [[ "$NODE_ROLE" == "cdn" ]]; then
@@ -64,7 +67,7 @@ validate_role() {
 ask_role() {
     if [[ -n "$NONINTERACTIVE" ]]; then
         validate_role && return 0
-        echo "  [СБОЙ] NODE_ROLE должен быть reality или cdn; для cdn нужны CDN_DOMAIN, CDN_PATH (/…/), CDN_XHTTP_PORT"
+        echo "  [СБОЙ] NODE_ROLE должен быть reality или cdn; для reality нужны STUB_NAMES, для cdn — CDN_DOMAIN, CDN_PATH (/…/), CDN_XHTTP_PORT"
         return 1
     fi
     local r
@@ -78,17 +81,24 @@ ask_role() {
     validate_role || true
     if [[ "$NODE_ROLE" == "cdn" ]]; then
         while ! validate_role; do
-            read -ep "Домен origin за CDN (например, origin.safeline24.com) [${CDN_DOMAIN:-}]: " r || r=""
+            read -ep "Домен origin за CDN (например, origin.example.com) [${CDN_DOMAIN:-}]: " r || r=""
             r=$(echo "$r" | tr -d '[:space:]'); [[ -n "$r" ]] && CDN_DOMAIN="$r"
             read -ep "Путь XHTTP [${CDN_PATH}]: " r || r=""
             r=$(echo "$r" | tr -d '[:space:]'); [[ -n "$r" ]] && CDN_PATH="$r"
             read -ep "Порт XHTTP в Xray (127.0.0.1) [${CDN_XHTTP_PORT}]: " r || r=""
             r=$(echo "$r" | tr -d '[:space:]'); [[ -n "$r" ]] && CDN_XHTTP_PORT="$r"
-            validate_role || echo -e "\e[31m[Ошибка]\e[0m Домен вида origin.example.com, путь вида /api/v1/stream/, порт 1–65535."
+            validate_role || echo -e "\e[31m[Ошибка]\e[0m Домен вида origin.example.com, путь вида /path/, порт 1–65535."
         done
     elif [[ "$NODE_ROLE" != "reality" ]]; then
         echo "  Неизвестная роль «$NODE_ROLE» — ставлю reality."
         NODE_ROLE="reality"
+    fi
+    if [[ "$NODE_ROLE" == "reality" ]]; then
+        while ! validate_role; do
+            read -ep "Имена сайта для self-steal через пробел (например, www.example.com) [${STUB_NAMES:-}]: " r || r=""
+            r=$(printf '%s' "$r" | tr -s '[:space:]' ' ' | sed 's/^ //; s/ $//'); [[ -n "$r" ]] && STUB_NAMES="$r"
+            validate_role || echo -e "\e[31m[Ошибка]\e[0m Нужно хотя бы одно имя: латиница, цифры, точки и дефисы."
+        done
     fi
     ROLE_ASKED=1
     return 0
@@ -226,16 +236,29 @@ ask_agent_key() {
 # --- Имя админ-учётки и порт SSH -------------------------------------------
 # Проверка значений, пришедших из окружения/конфига (неинтерактивный режим).
 validate_ssh_params() {
+    # Своих имён и портов в скрипте нет: пустое или неверное значение даёт
+    # нейтральное — учётку admin и случайный высокий порт (оба видны в итоге).
     ADMIN_USER=$(echo "${ADMIN_USER:-}" | tr -d '[:space:]')
     if [[ ! "$ADMIN_USER" =~ ^[a-z_][a-z0-9_-]*$ ]] || [[ "$ADMIN_USER" == "root" ]] || (( ${#ADMIN_USER} > 32 )); then
-        [[ -n "$ADMIN_USER" ]] && echo "  [ВНИМАНИЕ] Некорректное ADMIN_USER='$ADMIN_USER' — использую 'vadim'."
-        ADMIN_USER="vadim"
+        [[ -n "$ADMIN_USER" ]] && echo "  [ВНИМАНИЕ] Некорректное ADMIN_USER='$ADMIN_USER' — использую 'admin'."
+        ADMIN_USER="admin"
     fi
     SSH_PORT=$(echo "${SSH_PORT:-}" | tr -d '[:space:]')
     if [[ ! "$SSH_PORT" =~ ^[0-9]+$ ]] || (( SSH_PORT < 1 || SSH_PORT > 65535 )); then
-        [[ -n "$SSH_PORT" ]] && echo "  [ВНИМАНИЕ] Некорректный SSH_PORT='$SSH_PORT' — использую 8422."
-        SSH_PORT="8422"
+        [[ -n "$SSH_PORT" ]] && echo "  [ВНИМАНИЕ] Некорректный SSH_PORT='$SSH_PORT' — выбираю случайный."
+        SSH_PORT=$(random_ssh_port)
     fi
+    return 0
+}
+
+# Случайный порт SSH из 20000–59999, не совпадающий с портами ноды
+random_ssh_port() {
+    local p
+    while true; do
+        p=$(( 20000 + RANDOM % 40000 ))
+        [[ " $NODE_PORT $WARP_PORT $SELFSTEAL_PORT $PSIPHON_PORT ${CDN_XHTTP_PORT:-} " == *" $p "* ]] || break
+    done
+    echo "$p"
     return 0
 }
 
@@ -362,12 +385,12 @@ ask_telegram() {
 }
 
 # Ссылка подписки FixErrorVPN для xray-клиента (ключ сервисного пользователя,
-# например MONITORING). Проверяется только вид: https://…
+# у которого есть доступ к нужным хостам). Проверяется только вид: https://…
 ask_xray_sub() {
     XRAY_SUB_URL=$(printf '%s' "${XRAY_SUB_URL:-}" | tr -d '[:space:]')
     while [[ ! "$XRAY_SUB_URL" =~ ^https://[^/]+/.+ ]]; do
         [[ -n "$NONINTERACTIVE" ]] && { echo "  [СБОЙ] XRAY_SUB_URL в конфиге не задан или некорректен"; return 1; }
-        echo "  Ссылка подписки FixErrorVPN сервисного пользователя (например, MONITORING):"
+        echo "  Ссылка подписки FixErrorVPN сервисного пользователя:"
         read -ep "  https://…: " XRAY_SUB_URL || return 1
         XRAY_SUB_URL=$(printf '%s' "$XRAY_SUB_URL" | tr -d '[:space:]')
     done
@@ -378,15 +401,16 @@ ask_xray_sub() {
 # «-» — не добавлять ничего.
 ask_cdn_allow() {
     [[ "${NODE_ROLE:-reality}" == "cdn" ]] && rkn_block_enabled || return 0
-    [[ " ${RKN_ALLOW:-} " == *" $CDN_RKN_ALLOW_DEFAULT "* ]] && return 0
+    [[ -n "$CDN_RKN_ALLOW_DEFAULT" && " ${RKN_ALLOW:-} " == *" $CDN_RKN_ALLOW_DEFAULT "* ]] && return 0
     local a=""
     if [[ -z "$NONINTERACTIVE" && -z "${CDN_ALLOW_ASKED:-}" ]]; then
-        read -ep "Сети CDN-провайдера, которые защита от проберов не тронет (Enter — $CDN_RKN_ALLOW_DEFAULT, «-» — никакие): " a || a=""
+        read -ep "Сети CDN-провайдера, которые защита от проберов не тронет (Enter — ${CDN_RKN_ALLOW_DEFAULT:-никакие}, «-» — никакие): " a || a=""
     fi
     CDN_ALLOW_ASKED=1
     a=$(printf '%s' "$a" | tr -s '[:space:],' ' ' | sed 's/^ //; s/ $//')
     [[ "$a" == "-" ]] && return 0
     [[ -z "$a" ]] && a="$CDN_RKN_ALLOW_DEFAULT"
+    [[ -z "$a" ]] && return 0
     RKN_ALLOW=$(printf '%s %s' "${RKN_ALLOW:-}" "$a" | sed 's/^ //')
     return 0
 }

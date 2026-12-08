@@ -110,7 +110,7 @@ RH_LIB_ONLY=1 bash -c '
     set -e
     source "'"$ROOT"'/setup.sh"
     # всё заполнено — ни один read не должен сработать
-    SERVER_LABEL="Finland 3 test"; PANEL_IP="1.2.3.4"; NODE_ROLE="reality"
+    SERVER_LABEL="Finland 1 test"; PANEL_IP="1.2.3.4"; NODE_ROLE="reality"; STUB_NAMES="www.example.com"
     REMNA_SECRET="secret"; SSH_PUBLIC_KEY="'"$TESTKEY"'"
     ADMIN_USER="deploy"; SSH_PORT="45123"; ADMIN_PASS="pass"
     TG_BOT_TOKEN="123:ABC"; TG_CHAT_ID="-100123"; TG_TOPIC_ID="7"
@@ -143,8 +143,19 @@ VAL=$(RH_LIB_ONLY=1 bash -c '
     ADMIN_USER="root"; SSH_PORT="99999"; validate_ssh_params >/dev/null 2>&1
     echo "$ADMIN_USER:$SSH_PORT"
 ')
-if [[ "$VAL" == "vadim:8422" ]]; then ok "мусор в ADMIN_USER/SSH_PORT откатывается на дефолты"
-else bad "validate_ssh_params вернула '$VAL', ожидалось 'vadim:8422'"; fi
+if [[ "$VAL" =~ ^admin:([0-9]+)$ ]] && (( BASH_REMATCH[1] >= 20000 && BASH_REMATCH[1] < 60000 )); then
+    ok "мусор в ADMIN_USER/SSH_PORT откатывается на нейтральные admin и случайный порт"
+else bad "validate_ssh_params вернула '$VAL', ожидалось admin:<20000–59999>"; fi
+EMPTY=$(RH_LIB_ONLY=1 bash -c '
+    source "'"$ROOT"'/setup.sh"
+    NONINTERACTIVE=1; ADMIN_USER=""; SSH_PORT=""; validate_ssh_params >/dev/null 2>&1
+    echo "$ADMIN_USER:$SSH_PORT"
+')
+[[ "$EMPTY" =~ ^admin:[0-9]+$ ]] && ok "без ADMIN_USER/SSH_PORT в ответах — нейтральные значения, а не зашитые" \
+                                 || bad "пустые ADMIN_USER/SSH_PORT: '$EMPTY'"
+NOSTUB=$(RH_LIB_ONLY=1 bash -c 'source "'"$ROOT"'/setup.sh"; NONINTERACTIVE=1; NODE_ROLE=reality; STUB_NAMES=""; ask_role >/dev/null 2>&1 && echo ПРИНЯЛ || echo ОТКАЗ')
+[[ "$NOSTUB" == "ОТКАЗ" ]] && ok "Reality-нода без STUB_NAMES в файле ответов останавливает установку" \
+                           || bad "Reality-нода без STUB_NAMES принята"
 
 # --------------------------------------------------------------------------
 head_ "6. Нет хардкода портов в обход переменных"
@@ -176,7 +187,7 @@ E2E=$(mktemp)
 printf '\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nn\nn\nn\n' | RH_LIB_ONLY=1 bash -c '
     set -e
     source "'"$ROOT"'/setup.sh"
-    SERVER_LABEL="Finland 3 test"; PANEL_IP="1.2.3.4"
+    SERVER_LABEL="Finland 1 test"; PANEL_IP="1.2.3.4"; STUB_NAMES="www.example.com"
     REMNA_SECRET="secret"; SSH_PUBLIC_KEY="'"$TESTKEY"'"
     ADMIN_USER="deploy"; SSH_PORT="45123"
     INSTALL_WARP="n"; INSTALL_SPEEDTEST="n"
@@ -341,10 +352,10 @@ fi
 # sysctl: резерв портов из переменных, IPv6-ключи только при живом стеке
 SYS=$(RH_LIB_ONLY=1 bash -c '
     source "'"$ROOT"'/setup.sh"
-    SSH_PORT=8422; RH_IPV6_PROC="'"$TPLD"'/no-ipv6"
+    SSH_PORT=22022; RH_IPV6_PROC="'"$TPLD"'/no-ipv6"
     sysctl_render
 ')
-if grep -qx 'net.ipv4.ip_local_reserved_ports = 8422,2222,9443,6000' <<< "$SYS"; then
+if grep -qx 'net.ipv4.ip_local_reserved_ports = 22022,2222,9443,6000' <<< "$SYS"; then
     ok "sysctl резервирует порты SSH, ноды, self-steal и WARP"
 else
     bad "резерв портов неверен: $(grep reserved <<< "$SYS")"
@@ -355,13 +366,13 @@ grep -q 'disable_ipv6' <<< "$SYS" && bad "ключи ipv6 пишутся без 
 # Харденинг SSH: Port не дублируется, если он уже в основном конфиге
 HARD=$(RH_LIB_ONLY=1 bash -c '
     source "'"$ROOT"'/setup.sh"
-    SSHD_MAIN="'"$TPLD"'/sshd_config"; SSH_PORT=8422
+    SSHD_MAIN="'"$TPLD"'/sshd_config"; SSH_PORT=22022
     printf "Include /etc/ssh/sshd_config.d/*.conf\n#Port 22\n" > "$SSHD_MAIN"
     echo "--- без Port"; ssh_harden_render
-    printf "Port 8422\n" >> "$SSHD_MAIN"
+    printf "Port 22022\n" >> "$SSHD_MAIN"
     echo "--- с Port"; ssh_harden_render
 ')
-if [[ $(awk '/--- без Port/{f=1;next} /--- с Port/{f=0} f' <<< "$HARD" | grep -c '^Port 8422$') -eq 1 \
+if [[ $(awk '/--- без Port/{f=1;next} /--- с Port/{f=0} f' <<< "$HARD" | grep -c '^Port 22022$') -eq 1 \
    && $(awk '/--- с Port/{f=1;next} f' <<< "$HARD" | grep -c '^Port') -eq 0 ]]; then
     ok "Port пишется, только если его нет в sshd_config (иначе «Address already in use»)"
 else
@@ -370,7 +381,7 @@ fi
 # Чужой Port в основном конфиге гасится, свой остаётся
 PFIX=$(RH_LIB_ONLY=1 bash -c '
     source "'"$ROOT"'/setup.sh"
-    SSHD_MAIN="'"$TPLD"'/sshd2"; SSH_PORT=8422
+    SSHD_MAIN="'"$TPLD"'/sshd2"; SSH_PORT=22022
     printf "Port 22\nPermitRootLogin yes\n" > "$SSHD_MAIN"
     ssh_main_port_fix >/dev/null; cat "$SSHD_MAIN"
 ')
@@ -403,17 +414,17 @@ else
 fi
 
 # Сайт: оба варианта проходят базовые проверки и не путают роли
-SITE_R=$(RH_LIB_ONLY=1 bash -c 'source "'"$ROOT"'/setup.sh"; NODE_ROLE=reality; validate_role; web_render_site')
-SITE_C=$(RH_LIB_ONLY=1 bash -c 'source "'"$ROOT"'/setup.sh"; NODE_ROLE=cdn; CDN_DOMAIN=origin.example.com; validate_role; web_render_site')
+SITE_R=$(RH_LIB_ONLY=1 bash -c 'source "'"$ROOT"'/setup.sh"; NODE_ROLE=reality; STUB_NAMES="check.example.com gateway.example.com"; validate_role; web_render_site')
+SITE_C=$(RH_LIB_ONLY=1 bash -c 'source "'"$ROOT"'/setup.sh"; NODE_ROLE=cdn; CDN_DOMAIN=origin.example.com; CDN_PATH=/xhttp/; CDN_XHTTP_PORT=4443; validate_role; web_render_site')
 if head -1 <<< "$SITE_R" | grep -qF 'fixerror-node:' \
    && grep -q 'listen 127.0.0.1:9443 ssl http2 proxy_protocol default_server' <<< "$SITE_R" \
-   && grep -q 'server_name check.safeline24.com gateway.safeline24.com;' <<< "$SITE_R" \
+   && grep -q 'server_name check.example.com gateway.example.com;' <<< "$SITE_R" \
    && ! grep -q 'xhttp_backend' <<< "$SITE_R"; then
     ok "сайт Reality-ноды: self-steal на 127.0.0.1:9443, метка установщика первой строкой"
 else
     bad "сайт Reality-ноды собран неверно"
 fi
-if grep -q 'server 127.0.0.1:4443;' <<< "$SITE_C" && grep -q 'location /api/v1/stream/ {' <<< "$SITE_C" \
+if grep -q 'server 127.0.0.1:4443;' <<< "$SITE_C" && grep -q 'location /xhttp/ {' <<< "$SITE_C" \
    && grep -q 'server_name origin.example.com;' <<< "$SITE_C" && ! grep -q '9443' <<< "$SITE_C"; then
     ok "сайт CDN-ноды: XHTTP проксируется в Xray, self-steal не объявлен"
 else
@@ -439,10 +450,10 @@ if ! command -v ssh-keygen >/dev/null 2>&1; then
 else
 LINE=$(RH_LIB_ONLY=1 bash -c '
     source "'"$ROOT"'/setup.sh"
-    NODE_PULL_DIR="'"$NPD"'"; SERVER_LABEL="Finland 3 hshp"; SERVER_IP="203.0.113.7"
+    NODE_PULL_DIR="'"$NPD"'"; SERVER_LABEL="Finland 1"; SERVER_IP="203.0.113.7"
     node_pull_key >/dev/null && node_pull_panel_line
 ' 2>/dev/null)
-if [[ "$LINE" =~ ^restrict,from=\"203\.0\.113\.7\",command=\"/bin/cat\ /var/lib/node-pull/bundle\.tar\.gz\"\ ssh-ed25519\ [A-Za-z0-9+/=]+\ node-pull\ Finland\ 3\ hshp$ ]]; then
+if [[ "$LINE" =~ ^restrict,from=\"203\.0\.113\.7\",command=\"/bin/cat\ /var/lib/node-pull/bundle\.tar\.gz\"\ ssh-ed25519\ [A-Za-z0-9+/=]+\ node-pull\ Finland\ 1$ ]]; then
     ok "строка для authorized_keys панели: restrict, from=IP ноды, только cat набора"
 else
     bad "строка для панели неверна: $LINE"
@@ -464,8 +475,8 @@ LBL=$(RH_LIB_ONLY=1 bash -c 'source "'"$ROOT"'/setup.sh"; SERVER_LABEL="Fin\"lan
 [[ "$LBL" == "Finland (id) 3" ]] && ok "из имени ноды вырезаются кавычки и \$ (оно попадает в файлы)" \
                                  || bad "имя ноды не очищено: $LBL"
 # Скрипт node-pull собирается с адресом панели и проходит bash -n
-RH_LIB_ONLY=1 bash -c 'source "'"$ROOT"'/setup.sh"; NODE_PULL_BIN="'"$NPD"'/np"; PANEL_IP=198.51.100.9; node_pull_write_script' >/dev/null 2>&1
-if bash -n "$NPD/np" 2>/dev/null && grep -qx 'PANEL=198.51.100.9' "$NPD/np" && grep -qx 'PORT=8422' "$NPD/np"; then
+RH_LIB_ONLY=1 bash -c 'source "'"$ROOT"'/setup.sh"; NODE_PULL_BIN="'"$NPD"'/np"; PANEL_IP=198.51.100.9; SSH_PORT=22022; node_pull_write_script' >/dev/null 2>&1
+if bash -n "$NPD/np" 2>/dev/null && grep -qx 'PANEL=198.51.100.9' "$NPD/np" && grep -qx 'PORT=22022' "$NPD/np"; then
     ok "node-pull собран с адресом и портом панели и синтаксически корректен"
 else
     bad "node-pull собран неверно"
@@ -528,7 +539,7 @@ SSHREP=$(RH_LIB_ONLY=1 bash -c '
     source "'"$ROOT"'/setup.sh"
     TMPD=$(mktemp -d)
     SSH_HARDEN_FILE="$TMPD/01-hardening.conf"
-    SSH_PORT=8422
+    SSH_PORT=22022
     sshd_listens_on() { return 0; }
     comp_ssh() { echo "ЧИНИТ"; return 0; }
 
@@ -536,13 +547,13 @@ SSHREP=$(RH_LIB_ONLY=1 bash -c '
     sshd() { printf "port 22\npermitrootlogin yes\npasswordauthentication yes\n"; }
     repair_ssh_hardening
 
-    echo "Port 8422" > "$SSH_HARDEN_FILE"
+    echo "Port 22022" > "$SSH_HARDEN_FILE"
     echo "== харденинг на месте"
-    sshd() { printf "port 8422\npermitrootlogin no\npasswordauthentication no\n"; }
+    sshd() { printf "port 22022\npermitrootlogin no\npasswordauthentication no\n"; }
     repair_ssh_hardening
 
     echo "== харденинг слетел"
-    sshd() { printf "port 8422\npermitrootlogin yes\npasswordauthentication no\n"; }
+    sshd() { printf "port 22022\npermitrootlogin yes\npasswordauthentication no\n"; }
     repair_ssh_hardening
     rm -rf "$TMPD"
 ' 2>&1 || true)
@@ -565,14 +576,14 @@ fi
 PORTSRC=$(RH_LIB_ONLY=1 bash -c '
     source "'"$ROOT"'/setup.sh"
     TMPD=$(mktemp -d)
-    SSH_HARDEN_FILE="$TMPD/01-hardening.conf"; echo "Port 8422" > "$SSH_HARDEN_FILE"
+    SSH_HARDEN_FILE="$TMPD/01-hardening.conf"; echo "Port 22022" > "$SSH_HARDEN_FILE"
     sshd() { printf "port 22\n"; }          # чужой дроп-ин перебил наш Port
     ufw() { :; }; find() { :; }; ls() { :; }
     detect_existing_setup >/dev/null 2>&1
     echo "SSH_PORT=$SSH_PORT"
     rm -rf "$TMPD"
 ' 2>&1 || true)
-if grep -q "SSH_PORT=8422" <<< "$PORTSRC"; then
+if grep -q "SSH_PORT=22022" <<< "$PORTSRC"; then
     ok "порт для восстановления берётся из файла харденинга, а не из чужого дроп-ина"
 else
     bad "починка взяла чужой порт: $PORTSRC"
@@ -606,7 +617,7 @@ web_run() {   # $1 — что вернёт nginx -t (0/1); печатает ит
         NGINX_AVAIL="$T/avail"; NGINX_ENABLED="$T/enabled"; RH_BACKUP_DIR="$T/backup"
         NGINX_SSL="$T/ssl"; STUB_ROOT="$T/www"; SETUP_LOG=/dev/null
         mkdir -p "$NGINX_AVAIL" "$NGINX_ENABLED"
-        NODE_ROLE=reality
+        NODE_ROLE=reality; STUB_NAMES="www.example.com"
         nginx(){ [[ "$1" == "-t" ]] && return '"$1"'; return 0; }
         # В Git Bash на Windows символьные ссылки создаются не везде — тест
         # проверяет логику публикации, а не файловую систему: ссылку заменяет копия
@@ -665,7 +676,7 @@ server {
     listen 443 ssl http2;
     server_name origin.example.com;
     location /assets/ { }
-    location /api/v1/stream/ {
+    location /xhttp/ {
         proxy_pass http://xhttp_backend;
     }
 }
@@ -686,11 +697,23 @@ DET=$(RH_LIB_ONLY=1 bash -c '
     detect_existing_setup
     echo "$NODE_ROLE|$CDN_DOMAIN|$CDN_PATH|$CDN_XHTTP_PORT|$PANEL_IP|$SERVER_LABEL|$TG_TOPIC_ID|$SETUP_TG"
 ' 2>&1)
-if [[ "$DET" == "cdn|origin.example.com|/api/v1/stream/|4443|198.51.100.20|CDN 1 Switzerland|16920|y" ]]; then
+if [[ "$DET" == "cdn|origin.example.com|/xhttp/|4443|198.51.100.20|CDN 1 Switzerland|16920|y" ]]; then
     ok "роль, домен CDN, путь XHTTP, панель и Telegram вычитаны с ноды"
 else
     bad "вычитано не то: $DET"
 fi
+rm -rf "$DT"
+# Reality-нода без install.conf: имена self-steal и порт SSH панели — с самой ноды
+DT=$(mktemp -d)
+RH_LIB_ONLY=1 bash -c 'source "'"$ROOT"'/setup.sh"; NODE_ROLE=reality; STUB_NAMES="a.example.com b.example.com"; validate_role; web_render_site' > "$DT/stub.conf" 2>/dev/null
+printf '#!/bin/bash\nPANEL=198.51.100.9\nPORT=22022\n' > "$DT/np"
+DET=$(RH_LIB_ONLY=1 bash -c '
+    source "'"$ROOT"'/setup.sh"
+    NGINX_ENABLED="'"$DT"'"; NODE_PULL_BIN="'"$DT"'/np"; NOTIFY_ENV=/nonexistent; NODE_PULL_DIR=/nonexistent
+    SSH_PORT_DETECTED=1; ADMIN_USER_DETECTED=1; NODE_ROLE=reality; STUB_NAMES=""; PANEL_SSH_PORT=""
+    detect_existing_setup; echo "$STUB_NAMES|$PANEL_SSH_PORT"' 2>&1)
+[[ "$DET" == "a.example.com b.example.com|22022" ]] && ok "имена self-steal и порт SSH панели вычитаны с ноды без install.conf" \
+                                                   || bad "self-steal/порт панели: $DET"
 rm -rf "$DT"
 
 # --------------------------------------------------------------------------
@@ -702,20 +725,20 @@ head_ "21. Группа docker у админ-учётки"
 dg() {   # $1 — группы пользователя; печатает, что сделала функция
     RH_LIB_ONLY=1 bash -c '
         source "'"$ROOT"'/setup.sh"
-        ADMIN_USER="vadim"
+        ADMIN_USER="nodeadm"
         id() { [[ "$1" == "-nG" ]] && echo "'"$1"'"; return 0; }
         getent() { return 0; }
         usermod() { echo "USERMOD: $*"; }
         docker_group_member
     ' 2>&1 || true
 }
-R=$(dg "vadim sudo")
-if grep -q "USERMOD: -aG docker vadim" <<< "$R"; then
+R=$(dg "nodeadm sudo")
+if grep -q "USERMOD: -aG docker nodeadm" <<< "$R"; then
     ok "учётку без группы docker добавляют в группу"
 else
     bad "в группу docker не добавили: $R"
 fi
-R=$(dg "vadim sudo docker")
+R=$(dg "nodeadm sudo docker")
 if grep -q "USERMOD" <<< "$R"; then
     bad "usermod зовётся повторно, хотя пользователь уже в группе: $R"
 else
@@ -766,7 +789,7 @@ R=$(RH_LIB_ONLY=1 bash -c '
     getent() { return 0; }
     id() { return 0; }
     docker_group_member() { echo "ЧИНИЛ ГРУППУ"; }
-    ADMIN_USER="vadim"
+    ADMIN_USER="nodeadm"
     run_repair
     cat "$SETUP_LOG"; rm -f "$SETUP_LOG"
 ' 2>&1 || true)
@@ -785,7 +808,7 @@ repair_run() {   # $1 — что подать на stdin, $2 — доп. код 
     printf '%b' "$1" | RH_LIB_ONLY=1 bash -c '
         source "'"$ROOT"'/setup.sh"
         SETUP_LOG=$(mktemp); NONINTERACTIVE=""
-        SUBDOMAIN="n1"; DOMAIN="example.com"; ADMIN_USER="vadim"
+        SUBDOMAIN="n1"; DOMAIN="example.com"; ADMIN_USER="nodeadm"
         SSH_HARDEN_FILE=$(mktemp); SUMMARY=()
         NOTIFY_ENV=/nonexistent; PANEL_ENV=/nonexistent
         getent() { return 0; }; id() { return 0; }
@@ -1133,7 +1156,7 @@ fi
 stopmsg() {   # $1 — что вернёт apt_busy_who
     RH_LIB_ONLY=1 bash -c '
         source "'"$ROOT"'/setup.sh"
-        SERVER_LABEL="Test 1"; PANEL_IP="1.2.3.4"; REMNA_SECRET="s"
+        SERVER_LABEL="Test 1"; PANEL_IP="1.2.3.4"; REMNA_SECRET="s"; STUB_NAMES="www.example.com"
         SSH_PUBLIC_KEY="'"$TESTKEY"'"; ADMIN_USER="deploy"; SSH_PORT="45123"
         INSTALL_WARP="n"; INSTALL_SPEEDTEST="n"; SETUP_TG="n"
         NONINTERACTIVE=1
@@ -1343,13 +1366,13 @@ head_ "32. Учётка ИИ-агента и версия ноды"
 # --------------------------------------------------------------------------
 R=$(RH_LIB_ONLY=1 bash -c '
     source "'"$ROOT"'/setup.sh"
-    ADMIN_USER="vadim"
-    AGENT_USER="vadim"; validate_agent_params >/dev/null; echo "1:$AGENT_USER"
+    ADMIN_USER="nodeadm"
+    AGENT_USER="nodeadm"; validate_agent_params >/dev/null; echo "1:$AGENT_USER"
     AGENT_USER="";      validate_agent_params >/dev/null; echo "2:$AGENT_USER"
     AGENT_USER="claude"; validate_agent_params >/dev/null; echo "3:$AGENT_USER"
     AGENT_USER="root";  validate_agent_params >/dev/null; echo "4:$AGENT_USER"
     ADMIN_USER="claude"; AGENT_USER=""; validate_agent_params >/dev/null; echo "5:$AGENT_USER"
-    ADMIN_USER="vadim"; AGENT_USER="bot1"; validate_agent_params >/dev/null; echo "6:$AGENT_USER"
+    ADMIN_USER="nodeadm"; AGENT_USER="bot1"; validate_agent_params >/dev/null; echo "6:$AGENT_USER"
 ' 2>&1)
 if grep -qx '1:claude' <<< "$R" && grep -qx '2:claude' <<< "$R" && grep -qx '3:claude' <<< "$R" && grep -qx '4:claude' <<< "$R" && grep -qx '5:ai-agent' <<< "$R" && grep -qx '6:bot1' <<< "$R"; then
     ok "имя учётки агента проверяется (не root и не админ-учётка)"
@@ -1559,11 +1582,13 @@ grep -q 'XRAY_SUB_URL в конфиге не задан' <<< "$R" && grep -q 'rc
     && ok "без ссылки подписки в файле ответов xray-клиент не ставится вслепую" || bad "ask_xray_sub без ссылки: $R"
 
 CA=$(RH_LIB_ONLY=1 bash -c 'source "'"$ROOT"'/setup.sh"; NONINTERACTIVE=1; RKN_BLOCK=y
+    CDN_RKN_ALLOW_DEFAULT="198.51.100.0/24"
     NODE_ROLE=cdn; RKN_ALLOW="10.1.1.1"; ask_cdn_allow; ask_cdn_allow; echo "cdn=[$RKN_ALLOW]"
     NODE_ROLE=reality; RKN_ALLOW=""; ask_cdn_allow; echo "reality=[$RKN_ALLOW]"
-    NODE_ROLE=cdn; RKN_BLOCK=n; RKN_ALLOW=""; ask_cdn_allow; echo "off=[$RKN_ALLOW]"' 2>&1)
-if grep -qx "cdn=\[10.1.1.1 $(grep -m1 '^CDN_RKN_ALLOW_DEFAULT=' lib/00-header.sh | cut -d'"' -f2)\]" <<< "$CA" \
-   && grep -qx 'reality=\[\]' <<< "$CA" && grep -qx 'off=\[\]' <<< "$CA"; then
+    NODE_ROLE=cdn; RKN_BLOCK=n; RKN_ALLOW=""; ask_cdn_allow; echo "off=[$RKN_ALLOW]"
+    NODE_ROLE=cdn; RKN_BLOCK=y; RKN_ALLOW=""; CDN_RKN_ALLOW_DEFAULT=""; ask_cdn_allow; echo "none=[$RKN_ALLOW]"' 2>&1)
+if grep -qx "cdn=\[10.1.1.1 198.51.100.0/24\]" <<< "$CA" \
+   && grep -qx 'reality=\[\]' <<< "$CA" && grep -qx 'off=\[\]' <<< "$CA" && grep -qx 'none=\[\]' <<< "$CA"; then
     ok "CDN-нода: сети CDN-провайдера добавляются в исключения один раз, на остальных — нет"
 else bad "исключения CDN: $CA"; fi
 
