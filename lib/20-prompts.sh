@@ -33,7 +33,7 @@ ask_secret() {
 }
 
 # --- Имя ноды ---------------------------------------------------------------
-# Как ноду зовут в Telegram и в строке ключа на панели: «Finland 1».
+# Как ноду зовут в Telegram и в строке ключа на панели: «Node 1».
 # Нужно всегда: по этому имени строка node-pull на панели отличается от других.
 validate_node_label() {
     SERVER_LABEL=$(printf '%s' "${SERVER_LABEL:-}" | tr -d '"\\`$\r\n' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
@@ -44,7 +44,7 @@ validate_node_label() {
 ask_node_label() {
     while ! validate_node_label; do
         can_ask || { echo "  [СБОЙ] SERVER_LABEL в конфиге не задан (или длиннее 48 символов)"; return 1; }
-        read -ep "Имя ноды для Telegram и панели (например, Finland 1): " SERVER_LABEL
+        read -ep "Имя ноды для Telegram и панели (например, Node 1): " SERVER_LABEL
     done
     return 0
 }

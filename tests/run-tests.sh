@@ -110,7 +110,7 @@ RH_LIB_ONLY=1 bash -c '
     set -e
     source "'"$ROOT"'/setup.sh"
     # всё заполнено — ни один read не должен сработать
-    SERVER_LABEL="Finland 1 test"; PANEL_IP="1.2.3.4"; NODE_ROLE="reality"; STUB_NAMES="www.example.com"
+    SERVER_LABEL="Node 1 test"; PANEL_IP="1.2.3.4"; NODE_ROLE="reality"; STUB_NAMES="www.example.com"
     REMNA_SECRET="secret"; SSH_PUBLIC_KEY="'"$TESTKEY"'"
     ADMIN_USER="deploy"; SSH_PORT="45123"; ADMIN_PASS="pass"
     TG_BOT_TOKEN="123:ABC"; TG_CHAT_ID="-100123"; TG_TOPIC_ID="7"
@@ -196,7 +196,7 @@ E2E=$(mktemp)
 printf '\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nn\nn\nn\n' | RH_LIB_ONLY=1 bash -c '
     set -e
     source "'"$ROOT"'/setup.sh"
-    SERVER_LABEL="Finland 1 test"; PANEL_IP="1.2.3.4"; STUB_NAMES="www.example.com"
+    SERVER_LABEL="Node 1 test"; PANEL_IP="1.2.3.4"; STUB_NAMES="www.example.com"
     REMNA_SECRET="secret"; SSH_PUBLIC_KEY="'"$TESTKEY"'"
     ADMIN_USER="deploy"; SSH_PORT="45123"
     INSTALL_WARP="n"; INSTALL_SPEEDTEST="n"
@@ -459,10 +459,10 @@ if ! command -v ssh-keygen >/dev/null 2>&1; then
 else
 LINE=$(RH_LIB_ONLY=1 bash -c '
     source "'"$ROOT"'/setup.sh"
-    NODE_PULL_DIR="'"$NPD"'"; SERVER_LABEL="Finland 1"; SERVER_IP="203.0.113.7"
+    NODE_PULL_DIR="'"$NPD"'"; SERVER_LABEL="Node 1"; SERVER_IP="203.0.113.7"
     node_pull_key >/dev/null && node_pull_panel_line
 ' 2>/dev/null)
-if [[ "$LINE" =~ ^restrict,from=\"203\.0\.113\.7\",command=\"/bin/cat\ /var/lib/node-pull/bundle\.tar\.gz\"\ ssh-ed25519\ [A-Za-z0-9+/=]+\ node-pull\ Finland\ 1$ ]]; then
+if [[ "$LINE" =~ ^restrict,from=\"203\.0\.113\.7\",command=\"/bin/cat\ /var/lib/node-pull/bundle\.tar\.gz\"\ ssh-ed25519\ [A-Za-z0-9+/=]+\ node-pull\ Node\ 1$ ]]; then
     ok "строка для authorized_keys панели: restrict, from=IP ноды, только cat набора"
 else
     bad "строка для панели неверна: $LINE"
@@ -480,8 +480,8 @@ if [[ "$(stat -c %a "$NPD/probe" 2>/dev/null)" != "600" ]]; then
 elif [[ "$P1" == "600" ]]; then ok "ключ ноды с правами 600"
 else bad "ключ ноды с правами $P1"; fi
 fi
-LBL=$(RH_LIB_ONLY=1 bash -c 'source "'"$ROOT"'/setup.sh"; SERVER_LABEL="Fin\"land \$(id) 3"; validate_node_label; echo "$SERVER_LABEL"')
-[[ "$LBL" == "Finland (id) 3" ]] && ok "из имени ноды вырезаются кавычки и \$ (оно попадает в файлы)" \
+LBL=$(RH_LIB_ONLY=1 bash -c 'source "'"$ROOT"'/setup.sh"; SERVER_LABEL="No\"de \$(id) 3"; validate_node_label; echo "$SERVER_LABEL"')
+[[ "$LBL" == "Node (id) 3" ]] && ok "из имени ноды вырезаются кавычки и \$ (оно попадает в файлы)" \
                                  || bad "имя ноды не очищено: $LBL"
 # Скрипт node-pull собирается с адресом панели и проходит bash -n
 RH_LIB_ONLY=1 bash -c 'source "'"$ROOT"'/setup.sh"; NODE_PULL_BIN="'"$NPD"'/np"; PANEL_IP=198.51.100.9; SSH_PORT=22022; node_pull_write_script' >/dev/null 2>&1
@@ -695,7 +695,7 @@ TG_BOT_TOKEN="1:AA"
 TG_CHAT_ID="-1001"
 TG_TOPIC_ID="16920"
 TG_PROXY=""
-SERVER_LABEL="CDN 1 Switzerland"
+SERVER_LABEL="Edge 1"
 ENV
 DET=$(RH_LIB_ONLY=1 bash -c '
     source "'"$ROOT"'/setup.sh"
@@ -706,7 +706,7 @@ DET=$(RH_LIB_ONLY=1 bash -c '
     detect_existing_setup
     echo "$NODE_ROLE|$CDN_DOMAIN|$CDN_PATH|$CDN_XHTTP_PORT|$PANEL_IP|$SERVER_LABEL|$TG_TOPIC_ID|$SETUP_TG"
 ' 2>&1)
-if [[ "$DET" == "cdn|origin.example.com|/xhttp/|4443|198.51.100.20|CDN 1 Switzerland|16920|y" ]]; then
+if [[ "$DET" == "cdn|origin.example.com|/xhttp/|4443|198.51.100.20|Edge 1|16920|y" ]]; then
     ok "роль, домен CDN, путь XHTTP, панель и Telegram вычитаны с ноды"
 else
     bad "вычитано не то: $DET"
@@ -1536,12 +1536,12 @@ head_ "34. Свой xray-клиент, уведомления, пароль, CDN
 XC=$(mktemp -d); mkdir -p "$XC/bin" "$XC/state"
 # Подписка: обычный конфиг и «Автовыбор»; во втором — лишний вход и входы на 0.0.0.0
 cat > "$XC/sub.json" <<'JSON'
-[{"remarks":"Польша","outbounds":[{"tag":"proxy"},{"tag":"direct"}],"inbounds":[{"port":10808,"listen":"127.0.0.1"},{"port":10809,"listen":"127.0.0.1"}]},
+[{"remarks":"PL","outbounds":[{"tag":"proxy"},{"tag":"direct"}],"inbounds":[{"port":10808,"listen":"127.0.0.1"},{"port":10809,"listen":"127.0.0.1"}]},
  {"remarks":"Автовыбор","routing":{"balancers":[{"tag":"Default_Balancer","selector":["proxy"]}]},
   "outbounds":[{"tag":"proxy"},{"tag":"proxy-2"},{"tag":"proxy-3"},{"tag":"direct"}],
   "inbounds":[{"tag":"socks","port":10808,"listen":"0.0.0.0"},{"tag":"http","port":10809,"listen":"0.0.0.0"},{"tag":"x","port":1234,"listen":"0.0.0.0"}]}]
 JSON
-printf '[{"remarks":"Польша","outbounds":[{"tag":"proxy"}],"inbounds":[]}]' > "$XC/sub-nobal.json"
+printf '[{"remarks":"PL","outbounds":[{"tag":"proxy"}],"inbounds":[]}]' > "$XC/sub-nobal.json"
 cat > "$XC/bin/curl" <<'FAKE'
 #!/bin/bash
 out=""; w=0
