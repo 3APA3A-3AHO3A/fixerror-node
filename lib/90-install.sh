@@ -151,6 +151,7 @@ full_install() {
     xrayc_wanted && do_step "xray-клиент для Telegram" comp_xray_client || skip_step "xray-клиент для Telegram"
     # Telegram — до ноды: тогда сторож и плановые перезапуски работают с самого начала
     do_step "Telegram-уведомления" comp_telegram
+    xray_fork_wanted && do_step "Ядро Xray (форк)" comp_xray_fork || skip_step "Ядро Xray (форк)"
     do_step "Нода Remnanode" comp_node
     do_step "Сайт ноды в nginx" comp_web_site
     do_step "node-pull (сертификат и сайт с панели)" comp_node_pull
