@@ -153,6 +153,15 @@ EMPTY=$(RH_LIB_ONLY=1 bash -c '
 ')
 [[ "$EMPTY" =~ ^admin:[0-9]+$ ]] && ok "без ADMIN_USER/SSH_PORT в ответах — нейтральные значения, а не зашитые" \
                                  || bad "пустые ADMIN_USER/SSH_PORT: '$EMPTY'"
+ASKED=$(printf 'www.example.org\nops\n2200\n' | RH_LIB_ONLY=1 bash -c '
+    source "'"$ROOT"'/setup.sh"
+    NONINTERACTIVE=1; ASK_MISSING=1; ASK_ADMIN_USER=1
+    NODE_ROLE=reality; STUB_NAMES=""; ADMIN_USER=""; SSH_PORT="45123"; PANEL_SSH_PORT=""
+    validate_ssh_params >/dev/null 2>&1
+    ask_role >/dev/null 2>&1 && ask_ssh_params >/dev/null 2>&1
+    echo "$STUB_NAMES|$ADMIN_USER|$SSH_PORT|$PANEL_SSH_PORT"' 2>&1)
+[[ "$ASKED" == "www.example.org|ops|45123|2200" ]] && ok "файл ответов с терминалом: недостающее спрашивается, заданное — нет" \
+                                                || bad "доспрос недостающего: $ASKED"
 NOSTUB=$(RH_LIB_ONLY=1 bash -c 'source "'"$ROOT"'/setup.sh"; NONINTERACTIVE=1; NODE_ROLE=reality; STUB_NAMES=""; ask_role >/dev/null 2>&1 && echo ПРИНЯЛ || echo ОТКАЗ')
 [[ "$NOSTUB" == "ОТКАЗ" ]] && ok "Reality-нода без STUB_NAMES в файле ответов останавливает установку" \
                            || bad "Reality-нода без STUB_NAMES принята"

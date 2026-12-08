@@ -38,7 +38,7 @@ Unattended, with an answers file (see [config.example.conf](config.example.conf)
 sudo bash /tmp/setup.sh /root/node.conf
 ```
 
-The script has no service-specific domains, networks, account names or ports built in. They come from the answers file (`STUB_NAMES`, `CDN_PATH`, `CDN_RKN_ALLOW_DEFAULT`, `ADMIN_USER`, `SSH_PORT`, `PANEL_SSH_PORT`); keep it to yourself, not in the repository. On an installed node they are read from `/etc/fixerror-node/install.conf` and from the server itself.
+The script has no service-specific domains, networks, account names or ports built in. They come from the answers file (`STUB_NAMES`, `CDN_PATH`, `CDN_RKN_ALLOW_DEFAULT`, `ADMIN_USER`, `SSH_PORT`, `PANEL_SSH_PORT`); keep it to yourself, not in the repository. Anything missing from the file is asked in the terminal before the work starts (without a terminal the installer stops with an explanation or takes a neutral value). On an installed node they are read from `/etc/fixerror-node/install.conf` and from the server itself.
 
 ### What it asks
 

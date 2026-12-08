@@ -659,10 +659,18 @@ sshd_rundir() {
 #  Всё, что спрашивается у пользователя, и проверка введённого
 # ##########################################################################
 
+# Можно ли задать вопрос. Без файла ответов — всегда. С файлом ответов — только
+# то, чего в нём нет, и только если есть терминал (ASK_MISSING ставит 99-main):
+# починка по --repair и запуск без терминала не спрашивают ничего.
+can_ask() {
+    if [[ -z "$NONINTERACTIVE" || -n "${ASK_MISSING:-}" ]]; then return 0; fi
+    return 1
+}
+
 ask_panel_ip() {
     PANEL_IP=$(echo "${PANEL_IP:-}" | tr -d '[:space:]')
     while [[ ! "$PANEL_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; do
-        [[ -n "$NONINTERACTIVE" ]] && { echo "  [СБОЙ] PANEL_IP в конфиге не задан или некорректен"; return 1; }
+        can_ask || { echo "  [СБОЙ] PANEL_IP в конфиге не задан или некорректен"; return 1; }
         read -ep "Введите IP-адрес мастер-панели (для UFW): " PANEL_IP
         PANEL_IP=$(echo "$PANEL_IP" | tr -d '[:space:]')
         [[ "$PANEL_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || echo -e "\e[31m[Ошибка]\e[0m Введите корректный IPv4."
@@ -673,7 +681,7 @@ ask_panel_ip() {
 ask_secret() {
     REMNA_SECRET=$(echo "${REMNA_SECRET:-}" | tr -d '[:space:]')
     while [[ -z "$REMNA_SECRET" ]]; do
-        [[ -n "$NONINTERACTIVE" ]] && { echo "  [СБОЙ] REMNA_SECRET в конфиге не задан или некорректен"; return 1; }
+        can_ask || { echo "  [СБОЙ] REMNA_SECRET в конфиге не задан или некорректен"; return 1; }
         read -ep "Введите SECRET_KEY для Remnanode: " REMNA_SECRET
         REMNA_SECRET=$(echo "$REMNA_SECRET" | tr -d '[:space:]')
     done
@@ -691,7 +699,7 @@ validate_node_label() {
 
 ask_node_label() {
     while ! validate_node_label; do
-        [[ -n "$NONINTERACTIVE" ]] && { echo "  [СБОЙ] SERVER_LABEL в конфиге не задан (или длиннее 48 символов)"; return 1; }
+        can_ask || { echo "  [СБОЙ] SERVER_LABEL в конфиге не задан (или длиннее 48 символов)"; return 1; }
         read -ep "Имя ноды для Telegram и панели (например, Finland 1): " SERVER_LABEL
     done
     return 0
@@ -723,8 +731,11 @@ validate_role() {
 ask_role() {
     if [[ -n "$NONINTERACTIVE" ]]; then
         validate_role && return 0
-        echo "  [СБОЙ] NODE_ROLE должен быть reality или cdn; для reality нужны STUB_NAMES, для cdn — CDN_DOMAIN, CDN_PATH (/…/), CDN_XHTTP_PORT"
-        return 1
+        if ! can_ask || [[ "$NODE_ROLE" != "reality" && "$NODE_ROLE" != "cdn" ]]; then
+            echo "  [СБОЙ] NODE_ROLE должен быть reality или cdn; для reality нужны STUB_NAMES, для cdn — CDN_DOMAIN, CDN_PATH (/…/), CDN_XHTTP_PORT"
+            return 1
+        fi
+        ROLE_ASKED=1   # роль из файла ответов, спросить только недостающее
     fi
     local r
     if [[ -z "${ROLE_ASKED:-}" ]]; then
@@ -796,7 +807,7 @@ ask_ssh_key() {
             echo "  Нужна одна строка целиком, например: ssh-ed25519 AAAAC3Nza... you@host"
             SSH_PUBLIC_KEY=""
         fi
-        [[ -n "$NONINTERACTIVE" ]] && { echo "  [СБОЙ] SSH_PUBLIC_KEY в конфиге некорректен"; return 1; }
+        can_ask || { echo "  [СБОЙ] SSH_PUBLIC_KEY в конфиге некорректен"; return 1; }
         read -ep "Публичный SSH-ключ (ssh-ed25519 AAA...): " SSH_PUBLIC_KEY
     done
     return 0
@@ -1013,8 +1024,21 @@ ask_ssh_params() {
         ask_ssh_port
     else
         [[ -n "$ADMIN_PASS" ]] && ADMIN_PASS_SOURCE="manual" || ADMIN_PASS_SOURCE="generated"
+        # Файл ответов без учётки или порта: спросить их в терминале
+        if can_ask && [[ -n "${ASK_ADMIN_USER:-}${ASK_SSH_PORT:-}" ]]; then
+            validate_ssh_params
+            echo "В файле ответов нет учётки или порта SSH. Enter — значение в квадратных скобках."
+            [[ -n "${ASK_ADMIN_USER:-}" ]] && ask_admin_user
+            [[ -n "${ASK_SSH_PORT:-}" ]] && ask_ssh_port
+        fi
     fi
     validate_ssh_params
+    if [[ -z "${PANEL_SSH_PORT:-}" ]] && can_ask; then
+        local pp
+        read -ep "Порт SSH панели (для node-pull) [$SSH_PORT]: " pp || pp=""
+        pp=$(echo "$pp" | tr -d '[:space:]')
+        [[ "$pp" =~ ^[0-9]+$ ]] && (( pp >= 1 && pp <= 65535 )) && PANEL_SSH_PORT="$pp"
+    fi
     SSH_PARAMS_ASKED=1
 }
 
@@ -1045,7 +1069,7 @@ ask_telegram() {
 ask_xray_sub() {
     XRAY_SUB_URL=$(printf '%s' "${XRAY_SUB_URL:-}" | tr -d '[:space:]')
     while [[ ! "$XRAY_SUB_URL" =~ ^https://[^/]+/.+ ]]; do
-        [[ -n "$NONINTERACTIVE" ]] && { echo "  [СБОЙ] XRAY_SUB_URL в конфиге не задан или некорректен"; return 1; }
+        can_ask || { echo "  [СБОЙ] XRAY_SUB_URL в конфиге не задан или некорректен"; return 1; }
         echo "  Ссылка подписки FixErrorVPN сервисного пользователя:"
         read -ep "  https://…: " XRAY_SUB_URL || return 1
         XRAY_SUB_URL=$(printf '%s' "$XRAY_SUB_URL" | tr -d '[:space:]')
@@ -1059,7 +1083,7 @@ ask_cdn_allow() {
     [[ "${NODE_ROLE:-reality}" == "cdn" ]] && rkn_block_enabled || return 0
     [[ -n "$CDN_RKN_ALLOW_DEFAULT" && " ${RKN_ALLOW:-} " == *" $CDN_RKN_ALLOW_DEFAULT "* ]] && return 0
     local a=""
-    if [[ -z "$NONINTERACTIVE" && -z "${CDN_ALLOW_ASKED:-}" ]]; then
+    if [[ -z "${CDN_ALLOW_ASKED:-}" ]] && { [[ -z "$NONINTERACTIVE" ]] || { can_ask && [[ -z "$CDN_RKN_ALLOW_DEFAULT" ]]; }; }; then
         read -ep "Сети CDN-провайдера, которые защита от проберов не тронет (Enter — ${CDN_RKN_ALLOW_DEFAULT:-никакие}, «-» — никакие): " a || a=""
     fi
     CDN_ALLOW_ASKED=1
@@ -4419,7 +4443,16 @@ full_install() {
         ask_telegram
     fi
     # Без файла ответов ask_* выше уже спросили; с ним — те же значения по умолчанию
-    [[ -n "$NONINTERACTIVE" ]] && ask_cdn_allow
+    if [[ -n "$NONINTERACTIVE" ]]; then
+        ask_cdn_allow
+        # Файл ответов без Telegram: при терминале спросить, а не ставить без уведомлений
+        if can_ask && [[ -z "${TG_BOT_TOKEN:-}" || -z "${TG_CHAT_ID:-}" ]]; then
+            ui_section "Telegram-уведомления (в файле ответов их нет)"
+            local _ni="$NONINTERACTIVE"; NONINTERACTIVE=""
+            ask_telegram
+            NONINTERACTIVE="$_ni"
+        fi
+    fi
     # С xray-клиентом Telegram по умолчанию идёт через него, а geo-базы нужны
     # его конфигу (он берёт базы ноды)
     if xrayc_wanted; then
@@ -5797,6 +5830,13 @@ if [[ -n "$1" && -f "$1" ]]; then
     # shellcheck disable=SC1090
     source "$1"
     NONINTERACTIVE=1
+    # Чего нет в файле ответов — спросить в терминале (без терминала — как раньше:
+    # нейтральные значения или остановка с объяснением)
+    if [[ -t 0 ]]; then
+        ASK_MISSING=1
+        [[ -z "${ADMIN_USER:-}" ]] && ASK_ADMIN_USER=1
+        [[ -z "${SSH_PORT:-}" ]] && ASK_SSH_PORT=1
+    fi
     validate_ssh_params
 fi
 
