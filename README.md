@@ -11,6 +11,7 @@
 - ядро Xray ноды — сборка [Medium1992/Xray-core-fork](https://github.com/Medium1992/Xray-core-fork) вместо Xray из образа: тег закреплён в установщике, сумма SHA-256 сверяется с релизом;
 - выходы для Xray: WARP на порту 6000, warp-native, Psiphon;
 - для графиков в Grafana и учёта: node_exporter (9100 только для сервера мониторинга), vnstat, etckeeper, lynis, mtr;
+- проверка выходов (WARP, warp-cli, Psiphon, напрямую) раз в минуту — для алертов мониторинга;
 - nginx с сайтом утилит;
 - **node-pull**: сертификат и сайт нода забирает с панели;
 - уведомления в Telegram через `remnawave-notify` (обязательны);
@@ -18,7 +19,7 @@
 
 Один скачанный файл закрывает весь жизненный цикл ноды: установка, диагностика, точечная починка.
 
-Устройство (tmux, ожидание apt, проверки SSH, меню, диагностика, починка, тесты) взято из [rabotahrista](https://github.com/3APA3A-3AHO3A/rabotahrista). Отличается то, что у нод FixError своё: сертификат с панели вместо Let's Encrypt, `remnawave-notify`, общий шаблон настроек.
+Сертификат и сайт нода берёт с панели (а не у Let's Encrypt), уведомления шлёт через `remnawave-notify`, настройки — по общему шаблону.
 
 ## Установка
 
@@ -47,7 +48,7 @@ sudo bash /tmp/setup.sh /root/node.conf
 |---|---|
 | IP панели | 203.0.113.10 |
 | SECRET_KEY ноды из панели | — |
-| Имя ноды (Telegram и строка на панели) | Finland 1 |
+| Имя ноды (Telegram и строка на панели) | Node 1 |
 | Роль ноды | `reality` (обычная: имена сайта для self-steal) или `cdn` (origin за CDN: домен, путь и порт XHTTP) |
 | Версия образа ноды | Enter — latest |
 | Учётка, пароль, порт SSH | по умолчанию `admin`, случайный пароль, случайный порт 20000–59999 |
@@ -63,7 +64,7 @@ Wildcard-сертификат вашего домена и сайт утилит
 
 ```bash
 # на панели
-echo 'restrict,from="IP_НОДЫ",command="/bin/cat /var/lib/node-pull/bundle.tar.gz" ssh-ed25519 AAAA... node-pull Finland 1' \
+echo 'restrict,from="IP_НОДЫ",command="/bin/cat /var/lib/node-pull/bundle.tar.gz" ssh-ed25519 AAAA... node-pull Node 1' \
   | sudo tee -a /var/lib/node-pull/.ssh/authorized_keys
 # на ноде
 sudo node-pull        # → «обновлено: сертификат сайт»
@@ -216,6 +217,7 @@ sudo bash /tmp/setup.sh --repair    # починка без вопросов
 | `70-web.sh` | сайт nginx и node-pull |
 | `80-notify.sh` | remnawave-notify |
 | `85-extras.sh`, `86-egress.sh` | WARP, Speedtest, warp-native, Psiphon |
+| `87-egressmon.sh` | проверка выходов для мониторинга (`rwmon-egress`) |
 | `90-install.sh` | порядок шагов полной установки |
 | `92-repair.sh`, `94-check.sh` | починка и диагностика |
 | `95-menu.sh`, `99-main.sh` | меню и точка входа |
@@ -237,6 +239,8 @@ git push
 - что `remnawave-notify` совпадает байт в байт с эталоном `tests/remnawave-notify.ref`;
 - первую загрузку geo-баз (битый файл не подменяет рабочий) и перевод тома в compose на каталог;
 - защиту от проберов РКН: разбор списков, исключения, отказ от сломанного списка, подъём наборов при загрузке;
+- проверку выходов: метрики `rwmon-egress` для работающего, сломанного и отсутствующего выхода;
+- что шаги установки не задают вопросов (все вопросы — заранее);
 - что диагностика ничего не меняет.
 
 Если `remnawave-notify` меняется на панели, обновите и эталон, и `lib/80-notify.sh`.
