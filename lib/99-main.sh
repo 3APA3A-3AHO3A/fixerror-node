@@ -50,6 +50,13 @@ if [[ -n "$1" && -f "$1" ]]; then
     # shellcheck disable=SC1090
     source "$1"
     NONINTERACTIVE=1
+    # Чего нет в файле ответов — спросить в терминале (без терминала — как раньше:
+    # нейтральные значения или остановка с объяснением)
+    if [[ -t 0 ]]; then
+        ASK_MISSING=1
+        [[ -z "${ADMIN_USER:-}" ]] && ASK_ADMIN_USER=1
+        [[ -z "${SSH_PORT:-}" ]] && ASK_SSH_PORT=1
+    fi
     validate_ssh_params
 fi
 

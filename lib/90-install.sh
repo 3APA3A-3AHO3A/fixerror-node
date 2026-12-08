@@ -26,7 +26,6 @@ full_install() {
             AGENT_SSH_KEYS=""; GEODATA=""; RKN_BLOCK=""; RKN_ALLOW=""; INSTALL_WARP_NATIVE=""; INSTALL_PSIPHON=""; PSIPHON_REGION=""
             INSTALL_XRAY_CLIENT=""; XRAY_SUB_URL=""
             REMNANODE_VERSION=""
-            SSH_PORT="22022"; ADMIN_USER="admin"
             SETUP_TG=""; TG_BOT_TOKEN=""; TG_CHAT_ID=""; TG_TOPIC_ID=""; TG_PROXY=""
         else
             ROLE_ASKED=1
@@ -80,7 +79,16 @@ full_install() {
         ask_telegram
     fi
     # Без файла ответов ask_* выше уже спросили; с ним — те же значения по умолчанию
-    [[ -n "$NONINTERACTIVE" ]] && ask_cdn_allow
+    if [[ -n "$NONINTERACTIVE" ]]; then
+        ask_cdn_allow
+        # Файл ответов без Telegram: при терминале спросить, а не ставить без уведомлений
+        if can_ask && [[ -z "${TG_BOT_TOKEN:-}" || -z "${TG_CHAT_ID:-}" ]]; then
+            ui_section "Telegram-уведомления (в файле ответов их нет)"
+            local _ni="$NONINTERACTIVE"; NONINTERACTIVE=""
+            ask_telegram
+            NONINTERACTIVE="$_ni"
+        fi
+    fi
     # С xray-клиентом Telegram по умолчанию идёт через него, а geo-базы нужны
     # его конфигу (он берёт базы ноды)
     if xrayc_wanted; then

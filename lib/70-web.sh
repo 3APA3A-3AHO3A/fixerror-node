@@ -12,7 +12,8 @@
 #
 # Строку на панель добавляет человек: установщик печатает её готовой.
 
-PANEL_SSH_PORT="${PANEL_SSH_PORT:-22022}"
+# Порт SSH панели для node-pull. Пусто — такой же, как SSH_PORT нод.
+PANEL_SSH_PORT="${PANEL_SSH_PORT:-}"
 
 web_site_file() {
     if [[ "${NODE_ROLE:-reality}" == "cdn" ]]; then
@@ -23,7 +24,7 @@ web_site_file() {
     return 0
 }
 
-# Общий хвост: сайт утилит, как example.com на панели
+# Общий хвост: сайт утилит, как на самой панели
 web_render_site_body() {
     cat <<'EOF'
     root /var/www/stub;
@@ -248,7 +249,7 @@ node_pull_write_script() {
 # Ключ и ключ хоста панели — в /etc/node-pull. Сайт — /var/www/stub, сертификат — /etc/nginx/ssl.
 set -u
 PANEL=$PANEL_IP
-PORT=$PANEL_SSH_PORT
+PORT=${PANEL_SSH_PORT:-$SSH_PORT}
 C=$NODE_PULL_DIR
 SSL=$NGINX_SSL
 WWW=$STUB_ROOT
@@ -368,12 +369,12 @@ node_pull_key() {
 # по дороге не принять). Иначе спрашиваем у самой панели и печатаем отпечаток,
 # чтобы человек сверил его с панелью.
 node_pull_known_hosts() {
-    local kh="$NODE_PULL_DIR/known_hosts" host="[$PANEL_IP]:$PANEL_SSH_PORT" line
+    local kh="$NODE_PULL_DIR/known_hosts" host="[$PANEL_IP]:${PANEL_SSH_PORT:-$SSH_PORT}" line
     if [[ -n "${PANEL_HOSTKEY:-}" ]]; then
         line="$host $(awk '{print $1, $2}' <<< "$PANEL_HOSTKEY")"
     else
-        line=$(ssh-keyscan -T 10 -p "$PANEL_SSH_PORT" -t ed25519 "$PANEL_IP" 2>/dev/null | grep -v '^#' | head -1)
-        [[ -n "$line" ]] || { echo "  [СБОЙ] панель $PANEL_IP:$PANEL_SSH_PORT не ответила на ssh-keyscan"; return 1; }
+        line=$(ssh-keyscan -T 10 -p "${PANEL_SSH_PORT:-$SSH_PORT}" -t ed25519 "$PANEL_IP" 2>/dev/null | grep -v '^#' | head -1)
+        [[ -n "$line" ]] || { echo "  [СБОЙ] панель $PANEL_IP:${PANEL_SSH_PORT:-$SSH_PORT} не ответила на ssh-keyscan"; return 1; }
         PANEL_HOSTKEY_FP=$(ssh-keygen -lf <(echo "$line") 2>/dev/null | awk '{print $2}')
         echo "  Ключ сервера панели получен у неё самой: $PANEL_HOSTKEY_FP"
         echo "  Сверьте на панели: ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub"
@@ -396,7 +397,7 @@ node_pull_panel_line() {
 # Пускает ли панель уже этот ключ. Без node-pull: тот при неудаче пишет в
 # Telegram, а первая неудача до добавления строки — штатная.
 node_pull_allowed() {
-    ssh -p "$PANEL_SSH_PORT" -i "$NODE_PULL_DIR/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+    ssh -p "${PANEL_SSH_PORT:-$SSH_PORT}" -i "$NODE_PULL_DIR/key" -o IdentitiesOnly=yes -o BatchMode=yes \
         -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$NODE_PULL_DIR/known_hosts" \
         -o ConnectTimeout=15 -o LogLevel=ERROR "$NODE_PULL_USER@$PANEL_IP" 2>/dev/null | head -c 2 | grep -q .
 }

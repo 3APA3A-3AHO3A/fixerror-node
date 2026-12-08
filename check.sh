@@ -36,8 +36,10 @@ NOTIFY_WATCH_UNIT="/etc/systemd/system/remnawave-notify-watch.service"
 NOTIFY_CRON="/etc/cron.d/remnawave-notify"
 SETUP_LOG="/var/log/node-setup.log"
 REPORT_FILE="/root/node-install-report.txt"
-SSH_PORT="${SSH_PORT:-22022}"
-ADMIN_USER="${ADMIN_USER:-admin}"
+# Учётка и порт SSH не зашиты: их задаёт файл ответов, сохранённая установка
+# или ответ на вопрос. Пустой порт — установщик предложит случайный.
+SSH_PORT="${SSH_PORT:-}"
+ADMIN_USER="${ADMIN_USER:-}"
 # Каталоги nginx — переменными, чтобы тесты могли подставить временное дерево
 NGINX_AVAIL="/etc/nginx/sites-available"
 NGINX_ENABLED="/etc/nginx/sites-enabled"
@@ -83,7 +85,7 @@ RKN_LISTS="government_networks.list antiscanner.list skipa.list"
 UFW_BEFORE6="/etc/ufw/before6.rules"
 # Сети CDN-провайдера по умолчанию: на CDN-нодах клиенты приходят с них, и
 # если списки РКН их когда-нибудь заденут, нода останется без клиентов
-CDN_RKN_ALLOW_DEFAULT="198.51.100.0/22"
+CDN_RKN_ALLOW_DEFAULT="${CDN_RKN_ALLOW_DEFAULT:-}"   # задаётся в файле ответов (CDN_RKN_ALLOW_DEFAULT)
 # Свой xray-клиент на нодах в РФ: через него ходят Telegram-уведомления ноды
 # (api.telegram.org из РФ закрыт). Конфиг — «Автовыбор» из подписки FixErrorVPN,
 # обновляется таймером. Слушает только 127.0.0.1.
@@ -106,10 +108,11 @@ NODE_PULL_USER="node-pull"
 NODE_PULL_BUNDLE="/var/lib/node-pull/bundle.tar.gz"   # путь к набору на панели
 NGINX_SSL="/etc/nginx/ssl"
 STUB_ROOT="/var/www/stub"
-# Сайт на Reality-нодах: имена, на которые отвечает self-steal
-STUB_NAMES_DEFAULT="check.example.com gateway.example.com"
+# Сайт на Reality-нодах: имена, на которые отвечает self-steal.
+# Своих доменов в скрипте нет: STUB_NAMES задаётся в файле ответов или вопросом.
+STUB_NAMES_DEFAULT=""
 # CDN-нода: путь и порт XHTTP за CDN
-CDN_PATH_DEFAULT="/xhttp/"
+CDN_PATH_DEFAULT=""            # путь XHTTP за CDN — только из файла ответов или вопроса
 CDN_XHTTP_PORT_DEFAULT="4443"
 # Шаблоны, общие для всех нод
 SYSCTL_FILE="/etc/sysctl.d/99-vpn-tune.conf"
@@ -910,7 +913,7 @@ rh_check() {
             rhc_pp=$(grep -m1 '^PANEL=' "$NODE_PULL_BIN" | cut -d= -f2)
             rhc_pport=$(grep -m1 '^PORT=' "$NODE_PULL_BIN" | cut -d= -f2)
             rhc_info "проверяю, пускает ли панель $rhc_pp ключ этой ноды..."
-            if ssh -p "${rhc_pport:-22022}" -i "$NODE_PULL_DIR/key" -o IdentitiesOnly=yes -o BatchMode=yes \
+            if ssh -p "${rhc_pport:-22}" -i "$NODE_PULL_DIR/key" -o IdentitiesOnly=yes -o BatchMode=yes \
                    -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$NODE_PULL_DIR/known_hosts" \
                    -o ConnectTimeout=15 -o LogLevel=ERROR "$NODE_PULL_USER@$rhc_pp" 2>/dev/null | head -c 2 | grep -q .; then
                 rhc_ok "панель отдаёт набор этой ноде"
