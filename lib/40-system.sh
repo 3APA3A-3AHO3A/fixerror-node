@@ -364,6 +364,30 @@ EOF
     return 0
 }
 
+# Ожидание сети при загрузке. В образах, где сеть поднимает ifupdown
+# (/etc/network/interfaces), systemd-networkd не управляет ни одним
+# интерфейсом, а systemd-networkd-wait-online всё равно ждёт его 2 минуты и
+# сдаётся по таймауту — каждая перезагрузка длится на 2 минуты дольше
+# (проверено на свежем сервере). Выключаем ожидание только в этом случае.
+comp_boot_wait() {
+    local unit="systemd-networkd-wait-online.service" managed
+    if ! systemctl is-enabled --quiet "$unit" 2>/dev/null; then
+        echo "  $unit не включён — нечего менять."
+        return 0
+    fi
+    command -v networkctl >/dev/null 2>&1 || { echo "  networkctl нет — не трогаю."; return 0; }
+    managed=$(networkctl list --no-legend --no-pager 2>/dev/null \
+              | awk '$3 != "loopback" && $NF != "unmanaged"' | wc -l)
+    if (( managed > 0 )); then
+        echo "  systemd-networkd управляет сетью ($managed) — ожидание оставляю."
+        return 0
+    fi
+    systemctl disable "$unit" >>"$SETUP_LOG" 2>&1 \
+        || { echo "  [СБОЙ] не удалось выключить $unit"; return 1; }
+    echo "  Сеть поднимает не systemd-networkd — выключил $unit (минус 2 минуты на загрузке)."
+    return 0
+}
+
 comp_mtu() {
     validate_mtu
     if [[ "$MTU_MODE" == "off" ]]; then

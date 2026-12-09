@@ -146,6 +146,7 @@ full_install() {
     rkn_block_enabled && do_step "Защита от проберов РКН" comp_rkn_block || skip_step "Защита от проберов РКН"
     do_step "Sysctl-тюнинг" comp_sysctl
     do_step "MTU" comp_mtu
+    do_step "Ожидание сети при загрузке" comp_boot_wait
     do_step "Docker" comp_docker
     do_step "Защита диска (лог-ротация)" comp_disk
     [[ "$INSTALL_SPEEDTEST" =~ ^[Yy]$ ]] && do_step "Speedtest CLI" comp_speedtest || skip_step "Speedtest CLI"
