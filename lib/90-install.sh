@@ -146,6 +146,7 @@ full_install() {
     rkn_block_enabled && do_step "Защита от проберов РКН" comp_rkn_block || skip_step "Защита от проберов РКН"
     do_step "Sysctl-тюнинг" comp_sysctl
     do_step "MTU" comp_mtu
+    do_step "Ожидание сети при загрузке" comp_boot_wait
     do_step "Docker" comp_docker
     do_step "Защита диска (лог-ротация)" comp_disk
     [[ "$INSTALL_SPEEDTEST" =~ ^[Yy]$ ]] && do_step "Speedtest CLI" comp_speedtest || skip_step "Speedtest CLI"
@@ -190,6 +191,11 @@ full_install() {
             echo "Ок. Позже перезагрузи вручную (новое ядро и порт SSH): reboot"
             return
         fi
+    elif [[ "${AUTO_REBOOT:-y}" =~ ^[Nn]$ ]]; then
+        # Файл ответов с AUTO_REBOOT="n": перезагрузку делает человек сам
+        # (установку мог запустить агент, которому перезагружать нельзя)
+        ui_warn "перезагрузка отключена (AUTO_REBOOT=n): новое ядро и порт SSH заработают после reboot"
+        return
     fi
     echo "Перезагрузка через 10 секунд (Ctrl+C — отменить)..."
     sleep 10
