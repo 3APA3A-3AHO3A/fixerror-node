@@ -1629,6 +1629,30 @@ EOF
     return 0
 }
 
+# Ожидание сети при загрузке. В образах, где сеть поднимает ifupdown
+# (/etc/network/interfaces), systemd-networkd не управляет ни одним
+# интерфейсом, а systemd-networkd-wait-online всё равно ждёт его 2 минуты и
+# сдаётся по таймауту — каждая перезагрузка длится на 2 минуты дольше
+# (проверено на свежем сервере). Выключаем ожидание только в этом случае.
+comp_boot_wait() {
+    local unit="systemd-networkd-wait-online.service" managed
+    if ! systemctl is-enabled --quiet "$unit" 2>/dev/null; then
+        echo "  $unit не включён — нечего менять."
+        return 0
+    fi
+    command -v networkctl >/dev/null 2>&1 || { echo "  networkctl нет — не трогаю."; return 0; }
+    managed=$(networkctl list --no-legend --no-pager 2>/dev/null \
+              | awk '$3 != "loopback" && $NF != "unmanaged"' | wc -l)
+    if (( managed > 0 )); then
+        echo "  systemd-networkd управляет сетью ($managed) — ожидание оставляю."
+        return 0
+    fi
+    systemctl disable "$unit" >>"$SETUP_LOG" 2>&1 \
+        || { echo "  [СБОЙ] не удалось выключить $unit"; return 1; }
+    echo "  Сеть поднимает не systemd-networkd — выключил $unit (минус 2 минуты на загрузке)."
+    return 0
+}
+
 comp_mtu() {
     validate_mtu
     if [[ "$MTU_MODE" == "off" ]]; then
@@ -4889,6 +4913,7 @@ full_install() {
     rkn_block_enabled && do_step "Защита от проберов РКН" comp_rkn_block || skip_step "Защита от проберов РКН"
     do_step "Sysctl-тюнинг" comp_sysctl
     do_step "MTU" comp_mtu
+    do_step "Ожидание сети при загрузке" comp_boot_wait
     do_step "Docker" comp_docker
     do_step "Защита диска (лог-ротация)" comp_disk
     [[ "$INSTALL_SPEEDTEST" =~ ^[Yy]$ ]] && do_step "Speedtest CLI" comp_speedtest || skip_step "Speedtest CLI"
