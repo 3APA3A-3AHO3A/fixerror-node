@@ -465,6 +465,13 @@ comp_hostkeys() {
         [[ -z "$c" || "$c" == "$hn" || "$c" == "${hn%%.*}" ]] && continue
         bad+=" $(basename "$f" .pub)(${c})"
     done
+    # Образ без ED25519, зато с DSA и ключом SSHv1 (ssh_host_key) — так пришёл
+    # сервер у одного из хостеров: подпись совпадала с именем, а набор устарел
+    # и, скорее всего, тоже общий для всех серверов из образа
+    [[ -s /etc/ssh/ssh_host_ed25519_key ]] || bad+=" ed25519(нет)"
+    for f in /etc/ssh/ssh_host_dsa_key /etc/ssh/ssh_host_key; do
+        [[ -e "$f" ]] && bad+=" $(basename "$f")(устаревший)"
+    done
     if [[ -z "$bad" ]]; then
         echo "  Ключи сервера выпущены на этом сервере — менять не нужно."
         touch "$marker"
@@ -510,7 +517,7 @@ ssh_mcp_profile() {
         user="$AGENT_USER"
     fi
     fp=$(hostkey_fingerprint)
-    name="fx-$(printf '%s' "${SERVER_LABEL:-$(hostname -s)}" | tr 'A-Z ' 'a-z-' | tr -cd 'a-z0-9-')"
+    name="node-$(printf '%s' "${SERVER_LABEL:-$(hostname -s)}" | tr 'A-Z ' 'a-z-' | tr -cd 'a-z0-9-')"
     cat <<EOF
 [[profiles]]
 name = "$name"
@@ -520,7 +527,7 @@ user = "$user"
 auth = "key"
 keyRef = 'C:\Users\ВАШ_ПОЛЬЗОВАТЕЛЬ\.ssh\КЛЮЧ_АГЕНТА'
 role = "admin"
-approvalPolicy = "auto"
+approvalPolicy = "client-tool"
 group = "sudo"
 trustedHostKey = "${fp:-неизвестен}"
 EOF
