@@ -638,7 +638,8 @@ print_summary() {
         echo "--- ПАКЕТЫ И ВЕРСИИ ---"
         collect_versions
     )
-    printf '%s\n' "$out" > "$REPORT_FILE" 2>/dev/null || true
+    # Без цветовых кодов терминала: отчёт читают cat'ом, копируют и пересылают
+    printf '%s\n' "$out" | sed 's/\x1b\[[0-9;]*m//g' > "$REPORT_FILE" 2>/dev/null || true
     chmod 600 "$REPORT_FILE" 2>/dev/null || true
     { echo; printf '%s\n' "$out"; } >> "$SETUP_LOG" 2>&1 || true
     return 0
@@ -2375,6 +2376,13 @@ comp_hostkeys() {
         [[ -z "$c" || "$c" == "$hn" || "$c" == "${hn%%.*}" ]] && continue
         bad+=" $(basename "$f" .pub)(${c})"
     done
+    # Образ без ED25519, зато с DSA и ключом SSHv1 (ssh_host_key) — так пришёл
+    # сервер у одного из хостеров: подпись совпадала с именем, а набор устарел
+    # и, скорее всего, тоже общий для всех серверов из образа
+    [[ -s /etc/ssh/ssh_host_ed25519_key ]] || bad+=" ed25519(нет)"
+    for f in /etc/ssh/ssh_host_dsa_key /etc/ssh/ssh_host_key; do
+        [[ -e "$f" ]] && bad+=" $(basename "$f")(устаревший)"
+    done
     if [[ -z "$bad" ]]; then
         echo "  Ключи сервера выпущены на этом сервере — менять не нужно."
         touch "$marker"
@@ -2420,7 +2428,7 @@ ssh_mcp_profile() {
         user="$AGENT_USER"
     fi
     fp=$(hostkey_fingerprint)
-    name="fx-$(printf '%s' "${SERVER_LABEL:-$(hostname -s)}" | tr 'A-Z ' 'a-z-' | tr -cd 'a-z0-9-')"
+    name="node-$(printf '%s' "${SERVER_LABEL:-$(hostname -s)}" | tr 'A-Z ' 'a-z-' | tr -cd 'a-z0-9-')"
     cat <<EOF
 [[profiles]]
 name = "$name"
@@ -2430,7 +2438,7 @@ user = "$user"
 auth = "key"
 keyRef = 'C:\Users\ВАШ_ПОЛЬЗОВАТЕЛЬ\.ssh\КЛЮЧ_АГЕНТА'
 role = "admin"
-approvalPolicy = "auto"
+approvalPolicy = "client-tool"
 group = "sudo"
 trustedHostKey = "${fp:-неизвестен}"
 EOF
@@ -4368,7 +4376,13 @@ comp_warp() {
         echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" > /etc/apt/sources.list.d/cloudflare-client.list
 
         apt-get "${APT_WAIT[@]}" update
-        apt-get "${APT_WAIT[@]}" install -y cloudflare-warp
+        # Пакет тянет графику для значка в трее (WebKit, GTK — это его жёсткие
+        # зависимости), рекомендуемые сверху добавляют ещё gstreamer и прочее:
+        # их не ставим. На свежем сервере эта длинная загрузка ловила 404 на
+        # пакете, обновлённом в зеркале по ходу, — тогда один повтор после update.
+        apt-get "${APT_WAIT[@]}" install -y --no-install-recommends cloudflare-warp \
+            || { apt-get "${APT_WAIT[@]}" update \
+                 && apt-get "${APT_WAIT[@]}" install -y --no-install-recommends cloudflare-warp; }
 
         warp-cli --accept-tos registration new || echo "y" | warp-cli registration new
         # На случай, если служба после регистрации подключилась сама
@@ -4377,6 +4391,12 @@ comp_warp() {
         warp-cli --accept-tos mode proxy || warp-cli mode proxy
         warp-cli --accept-tos proxy port "$WARP_PORT" || warp-cli proxy port "$WARP_PORT"
     } >>"$SETUP_LOG" 2>&1 || { echo "  Ошибка установки WARP (см. $SETUP_LOG)"; return 1; }
+    # Код блока — код последней команды; без warp-cli дальше идти бессмысленно,
+    # а раньше сбой apt тонул в десятке «warp-cli: command not found»
+    if ! command -v warp-cli >/dev/null 2>&1; then
+        echo "  Ошибка установки WARP: пакет cloudflare-warp не встал (см. $SETUP_LOG)"
+        return 1
+    fi
 
     # connect разрешаем только в режиме прокси. В обычном режиме WARP заворачивает
     # в туннель весь трафик сервера, включая ответы SSH, — и сервер пропадает

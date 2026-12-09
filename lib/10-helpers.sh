@@ -208,7 +208,8 @@ print_summary() {
         echo "--- ПАКЕТЫ И ВЕРСИИ ---"
         collect_versions
     )
-    printf '%s\n' "$out" > "$REPORT_FILE" 2>/dev/null || true
+    # Без цветовых кодов терминала: отчёт читают cat'ом, копируют и пересылают
+    printf '%s\n' "$out" | sed 's/\x1b\[[0-9;]*m//g' > "$REPORT_FILE" 2>/dev/null || true
     chmod 600 "$REPORT_FILE" 2>/dev/null || true
     { echo; printf '%s\n' "$out"; } >> "$SETUP_LOG" 2>&1 || true
     return 0
