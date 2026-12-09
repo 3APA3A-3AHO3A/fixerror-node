@@ -10,7 +10,13 @@ comp_warp() {
         echo "deb [signed-by=/usr/share/keyrings/cloudflare-warp-archive-keyring.gpg] https://pkg.cloudflareclient.com/ $(lsb_release -cs) main" > /etc/apt/sources.list.d/cloudflare-client.list
 
         apt-get "${APT_WAIT[@]}" update
-        apt-get "${APT_WAIT[@]}" install -y cloudflare-warp
+        # Пакет тянет графику для значка в трее (WebKit, GTK — это его жёсткие
+        # зависимости), рекомендуемые сверху добавляют ещё gstreamer и прочее:
+        # их не ставим. На свежем сервере эта длинная загрузка ловила 404 на
+        # пакете, обновлённом в зеркале по ходу, — тогда один повтор после update.
+        apt-get "${APT_WAIT[@]}" install -y --no-install-recommends cloudflare-warp \
+            || { apt-get "${APT_WAIT[@]}" update \
+                 && apt-get "${APT_WAIT[@]}" install -y --no-install-recommends cloudflare-warp; }
 
         warp-cli --accept-tos registration new || echo "y" | warp-cli registration new
         # На случай, если служба после регистрации подключилась сама
@@ -19,6 +25,12 @@ comp_warp() {
         warp-cli --accept-tos mode proxy || warp-cli mode proxy
         warp-cli --accept-tos proxy port "$WARP_PORT" || warp-cli proxy port "$WARP_PORT"
     } >>"$SETUP_LOG" 2>&1 || { echo "  Ошибка установки WARP (см. $SETUP_LOG)"; return 1; }
+    # Код блока — код последней команды; без warp-cli дальше идти бессмысленно,
+    # а раньше сбой apt тонул в десятке «warp-cli: command not found»
+    if ! command -v warp-cli >/dev/null 2>&1; then
+        echo "  Ошибка установки WARP: пакет cloudflare-warp не встал (см. $SETUP_LOG)"
+        return 1
+    fi
 
     # connect разрешаем только в режиме прокси. В обычном режиме WARP заворачивает
     # в туннель весь трафик сервера, включая ответы SSH, — и сервер пропадает
