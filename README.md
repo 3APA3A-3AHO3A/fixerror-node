@@ -41,7 +41,7 @@
 
 **Нода и Xray**
 - Docker и контейнер ноды с geo-базами Loyalsoldier; обновляет их само ядро Xray, без перезапуска ноды.
-- Ядро Xray — сборка [Medium1992/Xray-core-fork](https://github.com/Medium1992/Xray-core-fork): тег закреплён, SHA-256 сверяется с релизом.
+- Ядро Xray — своя сборка на выбор: официальный [XTLS/Xray-core](https://github.com/XTLS/Xray-core), форк [Medium1992/Xray-core-fork](https://github.com/Medium1992/Xray-core-fork) (по умолчанию) или [Jolymmiles/Xray-core](https://github.com/Jolymmiles/Xray-core); версия закреплена, SHA-256 сверяется с релизом, прежнее ядро хранится для отката.
 - Выходы для Xray: WARP на порту 6000, warp-native, Psiphon.
 - Две роли: `reality` (self-steal на своём сайте) и `cdn` (origin за CDN с XHTTP).
 
@@ -171,7 +171,7 @@ sudo bash /tmp/setup.sh --repair    # починка без вопросов
 26) warp-native           27) Psiphon
 28) Защита от проберов РКН (ipset, обновление раз в сутки)
 29) xray-клиент для Telegram (ноды в РФ, конфиг из подписки)
-30) Ядро Xray ноды (форк): поставить или обновить
+30) Ядро Xray ноды: выбрать сборку и версию, обновить или откатить
 31) Проверка выходов для мониторинга (WARP, warp-cli, Psiphon)
 14) Защита диска          15) Обновить ноду  16) Статус ноды
 20) Обновить систему (apt upgrade + перезагрузка)
@@ -236,15 +236,16 @@ sudo bash /tmp/setup.sh --repair    # починка без вопросов
 </details>
 
 <details>
-<summary><b>⚙️ Ядро Xray ноды (форк)</b></summary>
+<summary><b>⚙️ Ядро Xray ноды (официальное или форк)</b></summary>
 
-### Ядро Xray ноды (форк)
+### Ядро Xray ноды (официальное или форк)
 
-Нода работает на сборке Medium1992/Xray-core-fork, а не на Xray из образа `remnawave/node`. Клиентам менять ничего не нужно.
+Нода работает на своей сборке Xray, а не на Xray из образа `remnawave/node`. Источник на выбор: официальный XTLS/Xray-core, форк Medium1992/Xray-core-fork (по умолчанию, ветка h2Flow) или форк Jolymmiles/Xray-core. Клиентам менять ничего не нужно.
 
 - Бинарник — `/opt/remnanode/xray`, в контейнер подключается томом `/opt/remnanode/xray:/usr/local/bin/xray:ro`. Нет файла — нода пишет compose без этого тома и идёт на Xray из образа.
-- Тег закреплён в `XRAY_FORK_TAG` (сейчас `v26.11.9-h2Flow-10`) и запоминается в `install.conf`. Передеплой ноды ядро не меняет.
-- Обновить: меню, пункт 2 → 30 — спросит тег, скачает сборку, сверит SHA-256 с `sha256sums.txt` релиза, проверит, что бинарник запускается, и пересоздаст контейнер (несколько секунд простоя ноды). Выключить форк: `XRAY_FORK=n` в `install.conf`, затем передеплой (пункт 2 → 3).
+- Источник и тег закреплены в `XRAY_FORK_REPO` и `XRAY_FORK_TAG` (по умолчанию `Medium1992/Xray-core-fork` и `v26.11.9-h2Flow-10`) и запоминаются в `install.conf`. Передеплой ноды ядро не меняет.
+- Сменить или обновить: меню, пункт 2 → 30. Сначала выбор источника, затем список релизов прямо из GitHub API: 10 последних, включая pre-release, и обязательно последний стабильный (помечен). Можно ввести тег вручную. Установщик скачает сборку, сверит SHA-256 (`sha256sums.txt` у форка Medium, `.dgst` у XTLS и Jolymmiles), проверит, что бинарник запускается, предупредит сторожа о плановом перезапуске и пересоздаст контейнер (около 10 секунд простоя).
+- Откат: прежнее ядро сохраняется в `/opt/remnanode/xray.prev`, в том же пункте есть «r) откатить». Откат обратим: файлы меняются местами. Откуда взято ядро, записано в `xray.src` рядом. Выключить форк: `XRAY_FORK=n` в `install.conf`, затем передеплой (пункт 2 → 3).
 - Диагностика показывает версию ядра в контейнере и предупреждает, если файл обновили, а контейнер не перезапускали.
 
 </details>
@@ -278,7 +279,7 @@ sudo bash /tmp/setup.sh --repair    # починка без вопросов
 | `/etc/fixerror-node/rkn-allow.txt` | Исключения защиты от проберов РКН |
 | `/etc/fixerror-node/xray-sub.url` | Ссылка подписки для xray-клиента (ноды в РФ) |
 | `/opt/remnanode/docker-compose.yml` | Контейнер ноды, внутри SECRET_KEY |
-| `/opt/remnanode/xray` | Ядро Xray ноды (форк) |
+| `/opt/remnanode/xray` | Ядро Xray ноды (своя сборка; `.prev` — копия для отката, `.src` — источник) |
 
 Файлы с секретами — с правами 600. Журналы служб: `journalctl -t node-pull`, `journalctl -t rkn-block`, `journalctl -t xray-sub`.
 
@@ -304,7 +305,7 @@ sudo bash /tmp/setup.sh --repair    # починка без вопросов
 | `50-security.sh` | учётки, ключи сервера, SSH, UFW и торренты, fail2ban |
 | `52-rknblock.sh` | защита от проберов РКН: ipset, правило ufw, таймер |
 | `60-node.sh` | Docker и контейнер ноды |
-| `61-xrayfork.sh` | ядро Xray ноды: сборка форка, сверка SHA-256, том в compose |
+| `61-xrayfork.sh` | ядро Xray ноды: выбор сборки и релиза, сверка SHA-256, откат, том в compose |
 | `62-geodata.sh` | geo-базы: первая загрузка, том каталогом, блок для профиля панели |
 | `64-xrayclient.sh` | свой xray-клиент для Telegram и обновление конфига из подписки |
 | `70-web.sh` | сайт nginx и node-pull |

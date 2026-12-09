@@ -43,7 +43,7 @@ The installer speaks Russian, so the picture shows its Russian output.
 
 **Node and Xray**
 - Docker and the node container with Loyalsoldier geo databases; the Xray core updates them itself, without restarting the node.
-- The Xray core is a [Medium1992/Xray-core-fork](https://github.com/Medium1992/Xray-core-fork) build: the tag is pinned, the SHA-256 is checked against the release.
+- The Xray core is a build of your choice: official [XTLS/Xray-core](https://github.com/XTLS/Xray-core), the [Medium1992/Xray-core-fork](https://github.com/Medium1992/Xray-core-fork) fork (default) or [Jolymmiles/Xray-core](https://github.com/Jolymmiles/Xray-core); the version is pinned, the SHA-256 is checked against the release, the previous core is kept for rollback.
 - Xray egress options: WARP on port 6000, warp-native, Psiphon.
 - Two roles: `reality` (self-steal on its own site) and `cdn` (origin behind a CDN with XHTTP).
 
@@ -173,7 +173,7 @@ sudo bash /tmp/setup.sh --repair    # repair without questions
 26) warp-native           27) Psiphon
 28) Protection from RKN probers (ipset, refreshed daily)
 29) xray client for Telegram (Russian nodes, config from a subscription)
-30) Node Xray core (fork): install or update
+30) Node Xray core: pick build and version, update or roll back
 31) Egress check for monitoring (WARP, warp-cli, Psiphon)
 14) Disk protection        15) Update node    16) Node status
 20) Update the system (apt upgrade + reboot)
@@ -240,15 +240,16 @@ DPI probers and scanners connect to a node like clients and recognise a VPN by i
 </details>
 
 <details>
-<summary><b>⚙️ Node Xray core (fork)</b></summary>
+<summary><b>⚙️ Node Xray core (official or fork)</b></summary>
 
-### Node Xray core (fork)
+### Node Xray core (official or fork)
 
-The node runs a Medium1992/Xray-core-fork build instead of the Xray shipped in the `remnawave/node` image. Clients need no changes.
+The node runs its own Xray build instead of the Xray shipped in the `remnawave/node` image. Source of your choice: official XTLS/Xray-core, the Medium1992/Xray-core-fork fork (default, h2Flow line) or the Jolymmiles/Xray-core fork. Clients need no changes.
 
 - The binary is `/opt/remnanode/xray`, mounted into the container as `/opt/remnanode/xray:/usr/local/bin/xray:ro`. Without the file the node writes a compose without this mount and runs the Xray from the image.
-- The tag is pinned in `XRAY_FORK_TAG` (currently `v26.11.9-h2Flow-10`) and saved in `install.conf`. Redeploying the node does not change the core.
-- To update: menu item 2 → 30 — asks for a tag, downloads the build, checks the SHA-256 against the release's `sha256sums.txt`, checks that the binary runs and recreates the container (a few seconds of node downtime). To turn the fork off: `XRAY_FORK=n` in `install.conf`, then redeploy (item 2 → 3).
+- Source and tag are pinned in `XRAY_FORK_REPO` and `XRAY_FORK_TAG` (default `Medium1992/Xray-core-fork` and `v26.11.9-h2Flow-10`) and saved in `install.conf`. Redeploying the node does not change the core.
+- To switch or update: menu item 2 → 30. Pick a source, then a release from a live GitHub API list: the 10 latest, pre-releases included, plus the latest stable one (marked). A tag can also be typed by hand. The installer downloads the build, checks the SHA-256 (`sha256sums.txt` for the Medium fork, `.dgst` for XTLS and Jolymmiles), checks that the binary runs, tells the node watchdog the restart is planned and recreates the container (about 10 seconds of downtime).
+- Rollback: the previous core is kept as `/opt/remnanode/xray.prev`, and the same menu item offers "r) roll back". Rollback is reversible: the files swap places. Where the core came from is recorded in `xray.src` next to it. To turn the fork off: `XRAY_FORK=n` in `install.conf`, then redeploy (item 2 → 3).
 - Diagnostics show the core version inside the container and warn if the file was updated but the container was not restarted.
 
 </details>
@@ -282,7 +283,7 @@ api.telegram.org is blocked from Russia, so node notifications go through a sepa
 | `/etc/fixerror-node/rkn-allow.txt` | Exceptions for the RKN prober protection |
 | `/etc/fixerror-node/xray-sub.url` | Subscription link for the xray client (Russian nodes) |
 | `/opt/remnanode/docker-compose.yml` | The node container, includes SECRET_KEY |
-| `/opt/remnanode/xray` | The node's Xray core (fork) |
+| `/opt/remnanode/xray` | The node's Xray core (own build; `.prev` is the rollback copy, `.src` its source) |
 
 Secret files have mode 600. Service logs: `journalctl -t node-pull`, `journalctl -t rkn-block`, `journalctl -t xray-sub`.
 
@@ -308,7 +309,7 @@ Secret files have mode 600. Service logs: `journalctl -t node-pull`, `journalctl
 | `50-security.sh` | accounts, server keys, SSH, UFW and torrents, fail2ban |
 | `52-rknblock.sh` | protection from RKN probers: ipset, ufw rule, timer |
 | `60-node.sh` | Docker and the node container |
-| `61-xrayfork.sh` | the node Xray core: fork build, SHA-256 check, compose mount |
+| `61-xrayfork.sh` | the node Xray core: build and release choice, SHA-256 check, rollback, compose mount |
 | `62-geodata.sh` | geo databases: first download, directory mount, block for the panel profile |
 | `64-xrayclient.sh` | the xray client for Telegram and config refresh from the subscription |
 | `70-web.sh` | nginx site and node-pull |

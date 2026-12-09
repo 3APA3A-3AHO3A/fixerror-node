@@ -60,10 +60,11 @@ PSIPHON_PORT="1080"     # SOCKS5 Psiphon (vps-psiphon), им пользуетс�
 # Сторонние установщики выходов — прямо из их репозиториев на GitHub
 WARP_NATIVE_URL="https://raw.githubusercontent.com/distillium/warp-native/main/install.sh"
 PSIPHON_URL="https://raw.githubusercontent.com/Chara-Freedom/vps-psiphon/main/psiphon_install.sh"
-# Ядро Xray ноды: сборка форка вместо Xray из образа (см. 61-xrayfork).
-# Тег закреплён: обновление ядра — осознанный шаг (меню, пункт 2 -> 30),
-# а не то, что случается само при передеплое.
-XRAY_FORK_REPO="Medium1992/Xray-core-fork"
+# Ядро Xray ноды: своя сборка вместо Xray из образа (см. 61-xrayfork).
+# Репозиторий и тег закреплены: смена ядра — осознанный шаг (меню, пункт
+# 2 -> 30, там же выбор: официальный Xray-core или форк), а не то, что
+# случается само при передеплое.
+XRAY_FORK_REPO="${XRAY_FORK_REPO:-Medium1992/Xray-core-fork}"
 XRAY_FORK_TAG="${XRAY_FORK_TAG:-v26.11.9-h2Flow-10}"
 XRAY_FORK_BIN="/opt/remnanode/xray"
 # Geo-базы для Xray внутри ноды (Loyalsoldier): каталог подключается в
@@ -819,7 +820,7 @@ rh_check() {
             rhc_info "geo-базы: встроенные в образ ноды (свои не подключены)"
         fi
 
-        # Ядро Xray: форк из $XRAY_FORK_BIN или Xray из образа ноды
+        # Ядро Xray: своя сборка из $XRAY_FORK_BIN или Xray из образа ноды
         local rhc_xv rhc_fv
         rhc_xv=$(docker exec remnanode /usr/local/bin/xray version 2>/dev/null | head -1 | awk '{print $2}')
         if grep -qE "^[[:space:]]*-[[:space:]]*$XRAY_FORK_BIN:/usr/local/bin/xray" "$rhc_compose" 2>/dev/null; then
@@ -828,7 +829,9 @@ rh_check() {
                 rhc_fix "ядро Xray: меню, пункт 2 -> 30"
             else
                 rhc_fv=$("$XRAY_FORK_BIN" version 2>/dev/null | head -1 | awk '{print $2}')
-                rhc_ok "ядро Xray — форк ${rhc_fv:-?} (в контейнере: ${rhc_xv:-?})"
+                rhc_ok "ядро Xray — своя сборка ${rhc_fv:-?} (в контейнере: ${rhc_xv:-?})"
+                [[ -s "$XRAY_FORK_BIN.src" ]] && rhc_info "источник ядра: $(head -c 200 "$XRAY_FORK_BIN.src")"
+                [[ -x "$XRAY_FORK_BIN.prev" ]] && rhc_info "для отката сохранено прежнее ядро ($XRAY_FORK_BIN.prev)"
                 if [[ -n "$rhc_fv" && -n "$rhc_xv" && "$rhc_fv" != "$rhc_xv" ]]; then
                     rhc_warn "файл ядра обновлён, а контейнер работает со старым — нужен перезапуск ноды"
                     rhc_fix "ядро Xray: меню, пункт 2 -> 30"
@@ -836,7 +839,7 @@ rh_check() {
                 [[ "$XRAY_FORK_TAG" == "v${rhc_fv}" ]]                     || rhc_info "закреплённый в установщике тег — $XRAY_FORK_TAG"
             fi
         else
-            rhc_warn "ядро Xray из образа ноды (${rhc_xv:-?}), форк $XRAY_FORK_REPO не подключён"
+            rhc_warn "ядро Xray из образа ноды (${rhc_xv:-?}), своя сборка не подключена"
             rhc_fix "ядро Xray: меню, пункт 2 -> 30"
         fi
 

@@ -495,7 +495,7 @@ rh_check() {
             rhc_info "geo-базы: встроенные в образ ноды (свои не подключены)"
         fi
 
-        # Ядро Xray: форк из $XRAY_FORK_BIN или Xray из образа ноды
+        # Ядро Xray: своя сборка из $XRAY_FORK_BIN или Xray из образа ноды
         local rhc_xv rhc_fv
         rhc_xv=$(docker exec remnanode /usr/local/bin/xray version 2>/dev/null | head -1 | awk '{print $2}')
         if grep -qE "^[[:space:]]*-[[:space:]]*$XRAY_FORK_BIN:/usr/local/bin/xray" "$rhc_compose" 2>/dev/null; then
@@ -504,7 +504,9 @@ rh_check() {
                 rhc_fix "ядро Xray: меню, пункт 2 -> 30"
             else
                 rhc_fv=$("$XRAY_FORK_BIN" version 2>/dev/null | head -1 | awk '{print $2}')
-                rhc_ok "ядро Xray — форк ${rhc_fv:-?} (в контейнере: ${rhc_xv:-?})"
+                rhc_ok "ядро Xray — своя сборка ${rhc_fv:-?} (в контейнере: ${rhc_xv:-?})"
+                [[ -s "$XRAY_FORK_BIN.src" ]] && rhc_info "источник ядра: $(head -c 200 "$XRAY_FORK_BIN.src")"
+                [[ -x "$XRAY_FORK_BIN.prev" ]] && rhc_info "для отката сохранено прежнее ядро ($XRAY_FORK_BIN.prev)"
                 if [[ -n "$rhc_fv" && -n "$rhc_xv" && "$rhc_fv" != "$rhc_xv" ]]; then
                     rhc_warn "файл ядра обновлён, а контейнер работает со старым — нужен перезапуск ноды"
                     rhc_fix "ядро Xray: меню, пункт 2 -> 30"
@@ -512,7 +514,7 @@ rh_check() {
                 [[ "$XRAY_FORK_TAG" == "v${rhc_fv}" ]]                     || rhc_info "закреплённый в установщике тег — $XRAY_FORK_TAG"
             fi
         else
-            rhc_warn "ядро Xray из образа ноды (${rhc_xv:-?}), форк $XRAY_FORK_REPO не подключён"
+            rhc_warn "ядро Xray из образа ноды (${rhc_xv:-?}), своя сборка не подключена"
             rhc_fix "ядро Xray: меню, пункт 2 -> 30"
         fi
 
