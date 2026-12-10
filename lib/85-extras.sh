@@ -57,7 +57,9 @@ comp_speedtest() {
     } >>"$SETUP_LOG" 2>&1 || { echo "  Speedtest не установился (см. $SETUP_LOG)"; return 1; }
 }
 
-run_bench() { echo ">>> bench.sh..."; wget -qO- bench.sh | bash || true; }
+# Только по HTTPS: «wget bench.sh» без схемы ходит по голому HTTP, и подменённый
+# по дороге ответ выполнился бы от root
+run_bench() { echo ">>> bench.sh..."; wget -qO- https://bench.sh | bash || true; }
 
 run_geo()   { echo ">>> ipregion.sh..."; bash <(wget -qO- https://raw.githubusercontent.com/Davoyan/ipregion/main/ipregion.sh) || true; }
 
