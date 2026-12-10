@@ -1,0 +1,11 @@
+# Dependabot раз в неделю обновляет GitHub Actions одним общим PR.
+# Действия закреплены по SHA (с версией в комментарии) — Dependabot обновляет и SHA, и комментарий.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
