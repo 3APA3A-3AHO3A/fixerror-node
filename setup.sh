@@ -4664,6 +4664,8 @@ egress_outbounds_json() {
 #  работает ли, IP и страна выхода, через Cloudflare ли (warp=on), задержка.
 #  Мониторинг шлёт алерт «Выход не работает на ноде: warpcli».
 #  Выходы, которых на ноде нет, не проверяются и в метриках не появляются.
+#  Заодно — память (RSS) и время запуска Xray ноды: алерты «Память на ноде
+#  быстро тает» и «Xray на ноде перезапускается».
 # ─────────────────────────────────────────────────────────────
 
 EGRESSMON_BIN="/usr/local/sbin/rwmon-egress"
@@ -4732,17 +4734,36 @@ if a=$(listen_addr "$WARP_PORT"); then probe warpcli --socks5-hostname "$a:$WARP
 if a=$(listen_addr "$PSIPHON_PORT"); then probe psiphon --socks5-hostname "$a:$PSIPHON_PORT" & fi
 wait
 
+# Xray ноды (в контейнере remnanode): самый большой по памяти процесс xray/rw-core в docker.
+# Клиентский xray на самом сервере (служба systemd, не docker) не в счёт.
+xray_metrics() {
+    local d comm rss best=0 pid="" age
+    for d in /proc/[0-9]*; do
+        read -r comm < "$d/comm" 2>/dev/null || continue
+        case "$comm" in xray|rw-core) ;; *) continue ;; esac
+        grep -qE 'docker|containerd' "$d/cgroup" 2>/dev/null || continue
+        rss=$(awk '/^VmRSS:/ { printf "%d", $2 * 1024 }' "$d/status" 2>/dev/null)
+        if [ -n "$rss" ] && [ "$rss" -gt "$best" ]; then best=$rss; pid=${d#/proc/}; fi
+    done
+    [ -n "$pid" ] || return 0
+    age=$(ps -o etimes= -p "$pid" 2>/dev/null | tr -d ' ')
+    echo "rwmon_xray_rss_bytes $best"
+    [ -n "$age" ] && echo "rwmon_xray_start_time_seconds $(( $(date +%s) - age ))"
+    return 0
+}
+
 {
     echo "# HELP rwmon_egress_up Выход ноды работает (1) или нет (0) — cron rwmon-egress из fixerror-node"
     echo "# TYPE rwmon_egress_up gauge"
     cat "$TMP"/* 2>/dev/null
     echo "rwmon_egress_timestamp_seconds $(date +%s)"
+    xray_metrics
 } > "$DIR/.rwmon-egress.prom.tmp" && mv "$DIR/.rwmon-egress.prom.tmp" "$DIR/rwmon-egress.prom"
 EOF
 }
 
 comp_egressmon() {
-    echo ">>> Проверка выходов для мониторинга (WARP, warp-cli, Psiphon)..."
+    echo ">>> Проверка выходов для мониторинга (WARP, warp-cli, Psiphon) и память Xray..."
     if [[ ! -d "$GEODATA_PROM_DIR" ]]; then
         echo "  Нет $GEODATA_PROM_DIR — node_exporter не установлен, мониторингу нечего отдавать. Пропускаю."
         return 0
@@ -4760,6 +4781,12 @@ EOF
         while read -r line; do
             echo "  ${line#rwmon_egress_up}"
         done < <(grep '^rwmon_egress_up' "$f")
+        line=$(sed -n 's/^rwmon_xray_rss_bytes //p' "$f")
+        if [[ -n "$line" ]]; then
+            echo "  память Xray: $(( line / 1048576 )) МБ"
+        else
+            echo "  память Xray: процесс Xray в контейнере не найден"
+        fi
     fi
     return 0
 }
