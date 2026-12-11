@@ -90,7 +90,24 @@ rh_check() {
         rhc_warn "swap не подключён"
         rhc_fix "swap: меню, пункт 2 -> 7"
     else
-        rhc_ok "swap: $(swapon --show=SIZE --noheadings 2>/dev/null | tr -d ' \n')"
+        # Ноды должны быть одинаковыми: установщик делает swap 2 ГБ, а уже имеющийся
+        # (от хостера) пропускает — так на части нод оказывался swap 512 МБ или 1 ГБ.
+        local rhc_swap_mb
+        rhc_swap_mb=$(awk '/^SwapTotal:/ { printf "%d", $2 / 1024 }' /proc/meminfo 2>/dev/null)
+        if [[ "${rhc_swap_mb:-0}" -lt 1900 ]]; then
+            rhc_warn "swap ${rhc_swap_mb} МБ — меньше 2 ГБ, как на остальных нодах"
+            rhc_fix "swap: swapoff -a, удалить старый файл подкачки, затем меню, пункт 2 -> 7"
+        else
+            rhc_ok "swap: $(swapon --show=SIZE --noheadings 2>/dev/null | tr -d ' \n')"
+        fi
+    fi
+    local rhc_failed
+    rhc_failed=$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | tr '\n' ' ')
+    if [[ -n "${rhc_failed// /}" ]]; then
+        rhc_warn "службы в состоянии failed: $rhc_failed"
+        rhc_fix "причина: systemctl status <служба>; после исправления — systemctl reset-failed"
+    else
+        rhc_ok "служб в состоянии failed нет"
     fi
     local rhc_jmax
     rhc_jmax=$(systemd-analyze cat-config systemd/journald.conf 2>/dev/null \
@@ -310,6 +327,15 @@ rh_check() {
                 rhc_fix "conntrack: меню, пункт 2 -> 6 (Sysctl-тюнинг)"
             else
                 rhc_ok "таблица соединений: занято $rhc_ct из $rhc_ctmax"
+            fi
+            # Лимиты conntrack встают, только если модуль загружен раньше sysctl
+            # (modules-load): иначе в файле одно, а в ядре другое.
+            local rhc_cte rhc_cte_want
+            rhc_cte=$(rhc_num "$(cat /proc/sys/net/netfilter/nf_conntrack_tcp_timeout_established 2>/dev/null)")
+            rhc_cte_want=$(rhc_num "$(sed -n 's/^net\.netfilter\.nf_conntrack_tcp_timeout_established[[:space:]]*=[[:space:]]*//p' "$SYSCTL_FILE" 2>/dev/null)")
+            if [[ ! -f /etc/modules-load.d/conntrack.conf || ( "$rhc_cte_want" -gt 0 && "$rhc_cte" -ne "$rhc_cte_want" ) ]]; then
+                rhc_warn "настройки conntrack из $SYSCTL_FILE не применены ядром (timeout established $rhc_cte, нужно ${rhc_cte_want:-?})"
+                rhc_fix "conntrack: меню, пункт 2 -> 6 (Sysctl-тюнинг загрузит модуль и применит лимиты)"
             fi
         fi
         rhc_ipv6=$(grep -E '^IPV6=' /etc/default/ufw 2>/dev/null | cut -d= -f2)
