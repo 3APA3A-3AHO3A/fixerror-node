@@ -96,7 +96,7 @@ rh_check() {
         rhc_swap_mb=$(awk '/^SwapTotal:/ { printf "%d", $2 / 1024 }' /proc/meminfo 2>/dev/null)
         if [[ "${rhc_swap_mb:-0}" -lt 1900 ]]; then
             rhc_warn "swap ${rhc_swap_mb} МБ — меньше 2 ГБ, как на остальных нодах"
-            rhc_fix "swap: swapoff -a, удалить старый файл подкачки, затем меню, пункт 2 -> 7"
+            rhc_fix "swap: меню, пункт 2 -> 7 (доведёт до 2 ГБ без перезагрузки)"
         else
             rhc_ok "swap: $(swapon --show=SIZE --noheadings 2>/dev/null | tr -d ' \n')"
         fi

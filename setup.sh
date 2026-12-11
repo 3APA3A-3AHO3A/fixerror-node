@@ -1268,28 +1268,66 @@ node_planned() {
 #  Базовая подготовка: swap, пакеты, ядро, диск, автообновления
 # ##########################################################################
 
-comp_swap() {
-    if [ -n "$(swapon --show)" ]; then
-        echo ">>> Swap уже есть, пропускаем."
-        return 0
-    fi
-    echo ">>> Создание Swap 2GB..."
-    # Раньше команды шли через ';' и запись в fstab добавлялась даже при провале —
-    # получался мёртвый swapfile.swap на каждой загрузке и зелёный шаг в сводке.
-    if ! fallocate -l 2G /swapfile >>"$SETUP_LOG" 2>&1; then
-        rm -f /swapfile
-        if ! dd if=/dev/zero of=/swapfile bs=1M count=2048 >>"$SETUP_LOG" 2>&1; then
-            echo "  [СБОЙ] не удалось создать /swapfile (нет места или ФС не поддерживает)"
-            rm -f /swapfile; return 1
+SWAP_TARGET_MB=2048
+
+# Создать файл подкачки $1 размером $2 МБ и включить его. Пишет в fstab только сам /swapfile.
+swap_make_file() {
+    local f=$1 mb=$2
+    rm -f "$f"
+    if ! fallocate -l "${mb}M" "$f" >>"$SETUP_LOG" 2>&1; then
+        rm -f "$f"
+        if ! dd if=/dev/zero of="$f" bs=1M count="$mb" >>"$SETUP_LOG" 2>&1; then
+            echo "  [СБОЙ] не удалось создать $f (нет места или ФС не поддерживает)"
+            rm -f "$f"; return 1
         fi
     fi
-    chmod 600 /swapfile
-    if ! mkswap /swapfile >>"$SETUP_LOG" 2>&1 || ! swapon /swapfile >>"$SETUP_LOG" 2>&1; then
-        echo "  [СБОЙ] mkswap/swapon не отработали (см. $SETUP_LOG)"
-        rm -f /swapfile; return 1
+    chmod 600 "$f"
+    if ! mkswap "$f" >>"$SETUP_LOG" 2>&1 || ! swapon "$f" >>"$SETUP_LOG" 2>&1; then
+        echo "  [СБОЙ] mkswap/swapon не отработали для $f (см. $SETUP_LOG)"
+        rm -f "$f"; return 1
+    fi
+    return 0
+}
+
+comp_swap() {
+    # Ноды должны быть одинаковыми: swap 2 ГБ. Раньше любой уже имеющийся swap
+    # (образ хостера часто ставит /swapfile на 512 МБ или 1 ГБ) пропускался как есть.
+    local total_mb
+    total_mb=$(awk '/^SwapTotal:/ { printf "%d", $2 / 1024 }' /proc/meminfo)
+    if [[ "${total_mb:-0}" -ge $((SWAP_TARGET_MB - 148)) ]]; then
+        echo ">>> Swap уже ${total_mb} МБ, пропускаем."
+        return 0
+    fi
+
+    if [[ "${total_mb:-0}" -eq 0 ]]; then
+        echo ">>> Создание Swap 2GB..."
+        swap_make_file /swapfile "$SWAP_TARGET_MB" || return 1
+    elif swapon --show=NAME --noheadings 2>/dev/null | grep -qx /swapfile; then
+        # Маленький /swapfile от хостера: новый включается раньше, чем выключается старый
+        local used_mb avail_mb
+        used_mb=$(swapon --show=NAME,USED --bytes --noheadings 2>/dev/null | awk '$1 == "/swapfile" { printf "%d", $2 / 1048576 }')
+        avail_mb=$(awk '/^MemAvailable:/ { printf "%d", $2 / 1024 }' /proc/meminfo)
+        if [[ "${avail_mb:-0}" -lt $(( ${used_mb:-0} + 512 )) ]]; then
+            echo "  [!] swap ${total_mb} МБ, но памяти мало, чтобы безопасно пересоздать /swapfile — оставляю как есть"
+            return 0
+        fi
+        echo ">>> Swap ${total_mb} МБ — увеличиваю /swapfile до 2 ГБ..."
+        swap_make_file /swapfile.new "$SWAP_TARGET_MB" || return 1
+        if ! swapoff /swapfile >>"$SETUP_LOG" 2>&1; then
+            echo "  [СБОЙ] не удалось выключить старый /swapfile (см. $SETUP_LOG); новый остаётся как /swapfile.new до перезагрузки"
+            return 1
+        fi
+        rm -f /swapfile
+        swapoff /swapfile.new >>"$SETUP_LOG" 2>&1 && mv /swapfile.new /swapfile && swapon /swapfile >>"$SETUP_LOG" 2>&1 \
+            || { echo "  [СБОЙ] не удалось включить новый /swapfile (см. $SETUP_LOG)"; return 1; }
+    else
+        # Swap хостера в разделе или другом файле не трогаем — добираем до 2 ГБ своим /swapfile
+        echo ">>> Swap ${total_mb} МБ (не /swapfile) — добавляю /swapfile на $((SWAP_TARGET_MB - total_mb)) МБ..."
+        swap_make_file /swapfile $((SWAP_TARGET_MB - total_mb)) || return 1
     fi
     # В fstab пишем только после того, как swap реально включился
-    grep -q '/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+    grep -q '^/swapfile[[:space:]]' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+    echo "  swap: $(awk '/^SwapTotal:/ { printf "%d", $2 / 1024 }' /proc/meminfo) МБ"
     return 0
 }
 
@@ -5374,7 +5412,7 @@ rh_check() {
         rhc_swap_mb=$(awk '/^SwapTotal:/ { printf "%d", $2 / 1024 }' /proc/meminfo 2>/dev/null)
         if [[ "${rhc_swap_mb:-0}" -lt 1900 ]]; then
             rhc_warn "swap ${rhc_swap_mb} МБ — меньше 2 ГБ, как на остальных нодах"
-            rhc_fix "swap: swapoff -a, удалить старый файл подкачки, затем меню, пункт 2 -> 7"
+            rhc_fix "swap: меню, пункт 2 -> 7 (доведёт до 2 ГБ без перезагрузки)"
         else
             rhc_ok "swap: $(swapon --show=SIZE --noheadings 2>/dev/null | tr -d ' \n')"
         fi
