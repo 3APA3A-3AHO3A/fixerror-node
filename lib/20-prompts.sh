@@ -22,6 +22,35 @@ ask_panel_ip() {
     return 0
 }
 
+# --- Сервер мониторинга ------------------------------------------------------
+# node_exporter (9100) открывается только серверу мониторинга. Он не обязан
+# стоять на панели этой ноды: одна Grafana может смотреть ноды нескольких
+# панелей (например, резервной). Тогда 9100 с IP панели — мимо: мониторинг
+# не достучится и поднимет тревогу. Поэтому спрашиваем отдельно; Enter — тот
+# же адрес, что у панели. IP в скрипте не храним: только ответ или конфиг.
+ask_monitor_ip() {
+    MONITOR_IP=$(echo "${MONITOR_IP:-}" | tr -d '[:space:]')
+    if [[ -n "$MONITOR_IP" && ! "$MONITOR_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        can_ask || { echo "  [СБОЙ] MONITOR_IP в конфиге некорректен: $MONITOR_IP"; return 1; }
+        echo -e "\e[31m[Ошибка]\e[0m MONITOR_IP «$MONITOR_IP» — не IPv4."
+        MONITOR_IP=""
+    fi
+    if [[ -z "$MONITOR_IP" ]] && can_ask; then
+        while :; do
+            read -ep "IP сервера мониторинга (ему откроется 9100; Enter — тот же, что у панели, ${PANEL_IP:-—}): " MONITOR_IP
+            MONITOR_IP=$(echo "$MONITOR_IP" | tr -d '[:space:]')
+            [[ -z "$MONITOR_IP" ]] && { MONITOR_IP="${PANEL_IP:-}"; break; }
+            [[ "$MONITOR_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && break
+            echo -e "\e[31m[Ошибка]\e[0m Введите корректный IPv4 или Enter."
+        done
+    fi
+    if [[ -z "$MONITOR_IP" ]]; then
+        echo "  MONITOR_IP не задан: 9100 (node_exporter) откроется с IP панели ${PANEL_IP:-—}."
+        echo "  Если мониторинг на другом сервере (нода резервной панели), задайте MONITOR_IP в файле ответов."
+    fi
+    return 0
+}
+
 ask_secret() {
     REMNA_SECRET=$(echo "${REMNA_SECRET:-}" | tr -d '[:space:]')
     while [[ -z "$REMNA_SECRET" ]]; do

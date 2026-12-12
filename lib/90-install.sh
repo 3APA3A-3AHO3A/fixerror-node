@@ -35,7 +35,7 @@ full_install() {
     ui_section "Нода и панель"
     # Без || return 1 сбой ask_* потерялся бы: full_install вызывается из if,
     # а там set -e не действует.
-    ask_panel_ip || return 1; ask_secret || return 1
+    ask_panel_ip || return 1; ask_monitor_ip || return 1; ask_secret || return 1
     ask_node_label || return 1; ask_role || return 1
     ask_node_version
     validate_mtu

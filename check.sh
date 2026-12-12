@@ -445,6 +445,20 @@ rh_check() {
     fi
     if systemctl is-active --quiet prometheus-node-exporter 2>/dev/null; then
         rhc_ok "node_exporter работает (графики сервера в Grafana)"
+        # Кому открыт 9100. Совпадение с IP панели нормально, только если
+        # мониторинг стоит на ней; у ноды резервной панели это ошибка установки.
+        local rhc_mon rhc_monfw
+        rhc_mon=$(grep -m1 -E '^MONITOR_IP=' "$INSTALL_STATE" 2>/dev/null | cut -d= -f2 | tr -d "'\" ")
+        rhc_monfw=$(ufw status 2>/dev/null | grep -E '^9100(/tcp)?[[:space:]]' \
+                    | grep -oE '[0-9]{1,3}(\.[0-9]{1,3}){3}' | sort -u | tr '\n' ' ' | sed 's/ $//')
+        if [[ -z "$rhc_monfw" ]]; then
+            rhc_info "9100 в ufw ни для кого не открыт — мониторинг графики сервера не получит"
+        elif [[ -n "$rhc_mon" && " $rhc_monfw " != *" $rhc_mon "* ]]; then
+            rhc_warn "9100 открыт для $rhc_monfw, а сервер мониторинга в настройках — $rhc_mon"
+            rhc_fix "9100: поправить MONITOR_IP в $INSTALL_STATE, затем меню, пункт 2 -> 5 (UFW)"
+        else
+            rhc_info "9100 (node_exporter) открыт только для: $rhc_monfw — это должен быть сервер мониторинга"
+        fi
     else
         rhc_warn "node_exporter не работает — графиков сервера в Grafana не будет"
         rhc_fix "node_exporter: sudo apt install prometheus-node-exporter"
