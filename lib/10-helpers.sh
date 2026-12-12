@@ -132,6 +132,7 @@ print_summary() {
     ui_section "Фаервол"
     ui_kv "открыто" "${UFW_SSH_PORTS:-$SSH_PORT/tcp} (SSH, rate limit), 80/tcp, 443/tcp, 443/udp"
     ui_kv "" "$NODE_PORT/tcp только с ${PANEL_IP:-—}"
+    ui_kv "" "9100/tcp (node_exporter) только с ${MONITOR_IP:-${PANEL_IP:-—}}"
 
     ui_section "Шаги"
     ui_summary "${SUMMARY[@]}"
@@ -186,6 +187,7 @@ print_summary() {
         echo "IP сервера:      ${SERVER_IP:-—}"
         echo "Порт панели:     $NODE_PORT (только с ${PANEL_IP:-—})"
         echo "UFW:             ${UFW_SSH_PORTS:-$SSH_PORT/tcp}, 80/tcp, 443/tcp, 443/udp"
+        echo "Мониторинг:      9100 (node_exporter) только с ${MONITOR_IP:-${PANEL_IP:-—}}"
         [[ -n "$fp" ]] && echo "Отпечаток:       $fp (ED25519)"
         echo
         echo "--- ШАГИ ---"

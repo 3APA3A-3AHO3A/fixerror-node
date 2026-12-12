@@ -562,6 +562,7 @@ print_summary() {
     ui_section "Фаервол"
     ui_kv "открыто" "${UFW_SSH_PORTS:-$SSH_PORT/tcp} (SSH, rate limit), 80/tcp, 443/tcp, 443/udp"
     ui_kv "" "$NODE_PORT/tcp только с ${PANEL_IP:-—}"
+    ui_kv "" "9100/tcp (node_exporter) только с ${MONITOR_IP:-${PANEL_IP:-—}}"
 
     ui_section "Шаги"
     ui_summary "${SUMMARY[@]}"
@@ -616,6 +617,7 @@ print_summary() {
         echo "IP сервера:      ${SERVER_IP:-—}"
         echo "Порт панели:     $NODE_PORT (только с ${PANEL_IP:-—})"
         echo "UFW:             ${UFW_SSH_PORTS:-$SSH_PORT/tcp}, 80/tcp, 443/tcp, 443/udp"
+        echo "Мониторинг:      9100 (node_exporter) только с ${MONITOR_IP:-${PANEL_IP:-—}}"
         [[ -n "$fp" ]] && echo "Отпечаток:       $fp (ED25519)"
         echo
         echo "--- ШАГИ ---"
@@ -677,6 +679,35 @@ ask_panel_ip() {
         PANEL_IP=$(echo "$PANEL_IP" | tr -d '[:space:]')
         [[ "$PANEL_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || echo -e "\e[31m[Ошибка]\e[0m Введите корректный IPv4."
     done
+    return 0
+}
+
+# --- Сервер мониторинга ------------------------------------------------------
+# node_exporter (9100) открывается только серверу мониторинга. Он не обязан
+# стоять на панели этой ноды: одна Grafana может смотреть ноды нескольких
+# панелей (например, резервной). Тогда 9100 с IP панели — мимо: мониторинг
+# не достучится и поднимет тревогу. Поэтому спрашиваем отдельно; Enter — тот
+# же адрес, что у панели. IP в скрипте не храним: только ответ или конфиг.
+ask_monitor_ip() {
+    MONITOR_IP=$(echo "${MONITOR_IP:-}" | tr -d '[:space:]')
+    if [[ -n "$MONITOR_IP" && ! "$MONITOR_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        can_ask || { echo "  [СБОЙ] MONITOR_IP в конфиге некорректен: $MONITOR_IP"; return 1; }
+        echo -e "\e[31m[Ошибка]\e[0m MONITOR_IP «$MONITOR_IP» — не IPv4."
+        MONITOR_IP=""
+    fi
+    if [[ -z "$MONITOR_IP" ]] && can_ask; then
+        while :; do
+            read -ep "IP сервера мониторинга (ему откроется 9100; Enter — тот же, что у панели, ${PANEL_IP:-—}): " MONITOR_IP
+            MONITOR_IP=$(echo "$MONITOR_IP" | tr -d '[:space:]')
+            [[ -z "$MONITOR_IP" ]] && { MONITOR_IP="${PANEL_IP:-}"; break; }
+            [[ "$MONITOR_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && break
+            echo -e "\e[31m[Ошибка]\e[0m Введите корректный IPv4 или Enter."
+        done
+    fi
+    if [[ -z "$MONITOR_IP" ]]; then
+        echo "  MONITOR_IP не задан: 9100 (node_exporter) откроется с IP панели ${PANEL_IP:-—}."
+        echo "  Если мониторинг на другом сервере (нода резервной панели), задайте MONITOR_IP в файле ответов."
+    fi
     return 0
 }
 
@@ -1140,6 +1171,13 @@ detect_existing_setup() {
     # ...или из скрипта node-pull
     if [[ -z "${PANEL_IP:-}" && -f "$NODE_PULL_BIN" ]]; then
         PANEL_IP=$(grep -m1 -E '^PANEL=' "$NODE_PULL_BIN" | cut -d= -f2 | tr -d '"'"'"' ')
+    fi
+
+    # Сервер мониторинга — из правила ufw для 9100 (node_exporter): иначе
+    # повторная настройка фаервола на старой ноде молча вернула бы IP панели
+    if [[ -z "${MONITOR_IP:-}" ]]; then
+        MONITOR_IP=$(ufw status 2>/dev/null | grep -E '^9100(/tcp)?[[:space:]]' \
+                     | grep -oE '[0-9]{1,3}(\.[0-9]{1,3}){3}' | head -1)
     fi
 
     # Версия ноды — тег образа из compose (чтобы не потерять откат на старую)
@@ -2231,6 +2269,7 @@ comp_ssh() {
 
 comp_ufw() {
     ask_panel_ip
+    ask_monitor_ip || return 1
     # node_exporter (графики сервера в Grafana) — только для сервера мониторинга
     local mon="${MONITOR_IP:-$PANEL_IP}"
     [[ "$mon" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || mon="$PANEL_IP"
@@ -4869,7 +4908,7 @@ full_install() {
     ui_section "Нода и панель"
     # Без || return 1 сбой ask_* потерялся бы: full_install вызывается из if,
     # а там set -e не действует.
-    ask_panel_ip || return 1; ask_secret || return 1
+    ask_panel_ip || return 1; ask_monitor_ip || return 1; ask_secret || return 1
     ask_node_label || return 1; ask_role || return 1
     ask_node_version
     validate_mtu
@@ -5436,6 +5475,20 @@ rh_check() {
     fi
     if systemctl is-active --quiet prometheus-node-exporter 2>/dev/null; then
         rhc_ok "node_exporter работает (графики сервера в Grafana)"
+        # Кому открыт 9100. Совпадение с IP панели нормально, только если
+        # мониторинг стоит на ней; у ноды резервной панели это ошибка установки.
+        local rhc_mon rhc_monfw
+        rhc_mon=$(grep -m1 -E '^MONITOR_IP=' "$INSTALL_STATE" 2>/dev/null | cut -d= -f2 | tr -d "'\" ")
+        rhc_monfw=$(ufw status 2>/dev/null | grep -E '^9100(/tcp)?[[:space:]]' \
+                    | grep -oE '[0-9]{1,3}(\.[0-9]{1,3}){3}' | sort -u | tr '\n' ' ' | sed 's/ $//')
+        if [[ -z "$rhc_monfw" ]]; then
+            rhc_info "9100 в ufw ни для кого не открыт — мониторинг графики сервера не получит"
+        elif [[ -n "$rhc_mon" && " $rhc_monfw " != *" $rhc_mon "* ]]; then
+            rhc_warn "9100 открыт для $rhc_monfw, а сервер мониторинга в настройках — $rhc_mon"
+            rhc_fix "9100: поправить MONITOR_IP в $INSTALL_STATE, затем меню, пункт 2 -> 5 (UFW)"
+        else
+            rhc_info "9100 (node_exporter) открыт только для: $rhc_monfw — это должен быть сервер мониторинга"
+        fi
     else
         rhc_warn "node_exporter не работает — графиков сервера в Grafana не будет"
         rhc_fix "node_exporter: sudo apt install prometheus-node-exporter"

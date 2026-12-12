@@ -258,6 +258,7 @@ comp_ssh() {
 
 comp_ufw() {
     ask_panel_ip
+    ask_monitor_ip || return 1
     # node_exporter (графики сервера в Grafana) — только для сервера мониторинга
     local mon="${MONITOR_IP:-$PANEL_IP}"
     [[ "$mon" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || mon="$PANEL_IP"

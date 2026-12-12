@@ -206,7 +206,7 @@ Repair never touches the firewall or the nginx site config, and never reboots. T
 | What | How |
 |---|---|
 | SSH | `/etc/ssh/sshd_config.d/00-hardening.conf`: port from `SSH_PORT`, root and passwords off, agent and TCP forwarding off, verbose login log (`LogLevel VERBOSE`). `Port` is written only if the main `sshd_config` lacks it: two identical `Port` lines cause "Address already in use" |
-| UFW | `SSH_PORT`/tcp, 80/tcp, 443/tcp, 443/udp; 2222/tcp from the panel IP only; 9100/tcp (node_exporter) from `MONITOR_IP` only (empty means the panel IP); plus `UFW_EXTRA_PORTS`. SSH uses allow, not limit: limit cuts off agents that open many short sessions, brute force is impossible anyway (keys only), and fail2ban handles the rest |
+| UFW | `SSH_PORT`/tcp, 80/tcp, 443/tcp, 443/udp; 2222/tcp from the panel IP only; 9100/tcp (node_exporter) from `MONITOR_IP` only (the installer asks for it separately, Enter means the panel IP; empty in an answer file means the panel IP with a warning; on an existing node it is read from the current ufw rule). If monitoring runs on a different server than the node's panel (a node of a backup panel), enter that server's IP; plus `UFW_EXTRA_PORTS`. SSH uses allow, not limit: limit cuts off agents that open many short sessions, brute force is impossible anyway (keys only), and fail2ban handles the rest |
 | Torrents | 6 `-m string` rules in `/etc/ufw/before.rules`, placed before ESTABLISHED |
 | RKN probers | see below |
 | fail2ban | sshd: 4 tries → 24 h ban; recidive: 1 week |

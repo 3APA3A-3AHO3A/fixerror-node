@@ -42,6 +42,13 @@ detect_existing_setup() {
         PANEL_IP=$(grep -m1 -E '^PANEL=' "$NODE_PULL_BIN" | cut -d= -f2 | tr -d '"'"'"' ')
     fi
 
+    # Сервер мониторинга — из правила ufw для 9100 (node_exporter): иначе
+    # повторная настройка фаервола на старой ноде молча вернула бы IP панели
+    if [[ -z "${MONITOR_IP:-}" ]]; then
+        MONITOR_IP=$(ufw status 2>/dev/null | grep -E '^9100(/tcp)?[[:space:]]' \
+                     | grep -oE '[0-9]{1,3}(\.[0-9]{1,3}){3}' | head -1)
+    fi
+
     # Версия ноды — тег образа из compose (чтобы не потерять откат на старую)
     if [[ -z "${REMNANODE_VERSION:-}" && -f /opt/remnanode/docker-compose.yml ]]; then
         v=$(grep -m1 -E '^[[:space:]]*image:[[:space:]]*remnawave/node' /opt/remnanode/docker-compose.yml 2>/dev/null \

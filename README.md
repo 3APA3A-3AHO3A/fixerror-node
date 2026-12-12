@@ -204,7 +204,7 @@ sudo bash /tmp/setup.sh --repair    # починка без вопросов
 | Что | Как |
 |---|---|
 | SSH | `/etc/ssh/sshd_config.d/00-hardening.conf`: порт из `SSH_PORT`, root и пароли закрыты, проброс агента и TCP запрещён, журнал входов подробный (`LogLevel VERBOSE`). Port пишется, только если его нет в основном `sshd_config`: два одинаковых Port дают «Address already in use» |
-| UFW | `SSH_PORT`/tcp, 80/tcp, 443/tcp, 443/udp; 2222/tcp только с IP панели; 9100/tcp (node_exporter) только с `MONITOR_IP` (пусто — с IP панели); + `UFW_EXTRA_PORTS`. SSH — allow, а не limit: limit режет частые короткие сессии агентов, перебор и так невозможен (только ключи), остальное ловит fail2ban |
+| UFW | `SSH_PORT`/tcp, 80/tcp, 443/tcp, 443/udp; 2222/tcp только с IP панели; 9100/tcp (node_exporter) только с `MONITOR_IP` (установщик спрашивает его отдельно, Enter — IP панели; в файле ответов пусто — IP панели с предупреждением; на старой ноде берётся из текущего правила ufw). Если мониторинг стоит на другом сервере, чем панель ноды (нода резервной панели), впишите его IP; + `UFW_EXTRA_PORTS`. SSH — allow, а не limit: limit режет частые короткие сессии агентов, перебор и так невозможен (только ключи), остальное ловит fail2ban |
 | Торренты | 6 правил `-m string` в `/etc/ufw/before.rules`, до ESTABLISHED |
 | Проберы РКН | подробно — ниже |
 | fail2ban | sshd: 4 попытки → бан на 24 часа; recidive: бан на неделю |
