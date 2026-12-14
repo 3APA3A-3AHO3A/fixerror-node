@@ -166,6 +166,7 @@ full_install() {
     do_step "node-pull (сертификат и сайт с панели)" comp_node_pull
     # После WARP и Psiphon: проверяет выходы, которые реально поставились
     do_step "Проверка выходов для мониторинга" comp_egressmon
+    [[ "$INSTALL_WARP" =~ ^[Yy]$ ]] && do_step "Сторож WARP" comp_warpwatch || skip_step "Сторож WARP"
 
     local fails; fails=$(ui_fail_count "${SUMMARY[@]}")
     if [[ "$fails" -eq 0 ]]; then

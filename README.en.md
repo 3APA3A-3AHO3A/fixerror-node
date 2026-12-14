@@ -175,6 +175,7 @@ sudo bash /tmp/setup.sh --repair    # repair without questions
 29) xray client for Telegram (Russian nodes, config from a subscription)
 30) Node Xray core: pick build and version, update or roll back
 31) Egress check for monitoring (WARP, warp-cli, Psiphon)
+32) WARP watchdog (reconnects warp-cli when it fails)
 14) Disk protection        15) Update node    16) Node status
 20) Update the system (apt upgrade + reboot)
 17) bench.sh   18) ipregion   19) censorcheck
@@ -216,6 +217,7 @@ Repair never touches the firewall or the nginx site config, and never reboots. T
 | Node | `/opt/remnanode/docker-compose.yml`, host network, the `/opt/remnanode/geodata` directory mounted whole and writable; the node directory belongs to the admin account |
 | Geo databases | the installer puts them in place once (sha256 checked). After that the Xray core updates them from the `geodata` block in the panel config profile: downloads next to the file, renames it into place and reloads without a restart. The installer prints the block at the end of the step; you add it to the profile yourself. Every 15 minutes the databases' age goes to node_exporter (`/etc/cron.d/rwmon-geodata`), so the monitoring warns if they stop updating |
 | Egress check | every minute a cron job (`/etc/cron.d/rwmon-egress`, script `/usr/local/sbin/rwmon-egress`) requests the Cloudflare trace through every egress the node has: the `warp` interface, the warp-cli SOCKS (6000), the Psiphon SOCKS (1080) and direct. The result — up or not, exit IP and country, whether it goes through Cloudflare, latency — goes to node_exporter (`rwmon-egress.prom`), and the monitoring sends an "egress down on node" alert. It also reports the memory (RSS) and start time of the node's Xray, for the "node memory draining fast" and "Xray restarting" alerts. Menu: 2 → 31 |
+| WARP watchdog | every minute a cron job (`/etc/cron.d/warp-watchdog`, script `/usr/local/sbin/warp-watchdog`) checks the warp-cli status and requests the Cloudflare trace through its SOCKS. If WARP has been down for more than 2 minutes, it reconnects it (a new UDP source port: Cloudflare sometimes stops answering the old flow and warp-svc never recovers by itself); every third attempt in a row restarts warp-svc; at most once per 4 minutes. Proxy mode only; Xray and the node are not touched. Log: `journalctl -t warp-watchdog`; pause: `touch /etc/fixerror-node/warp-watchdog.off`. Menu: 2 → 32, without the menu: `sudo bash setup.sh --warp-watchdog` |
 | Site | Reality: `stub.conf` (self-steal on 127.0.0.1:9443, PROXY protocol). CDN: `<domain>.conf` (443, site + XHTTP to Xray) |
 | node-pull | `/usr/local/sbin/node-pull`, keys in `/etc/node-pull`, `node-pull.timer` |
 | Notifications | `/usr/local/sbin/remnawave-notify` (the same script as on the panel), `/etc/remnawave-notify.env`, `remnawave-notify-watch.service`, `@reboot`, PAM |
@@ -316,6 +318,7 @@ Secret files have mode 600. Service logs: `journalctl -t node-pull`, `journalctl
 | `80-notify.sh` | remnawave-notify |
 | `85-extras.sh`, `86-egress.sh` | WARP, Speedtest, warp-native, Psiphon |
 | `87-egressmon.sh` | egress check for monitoring (`rwmon-egress`) |
+| `88-warpwatch.sh` | WARP watchdog: reconnects warp-cli when it fails (`warp-watchdog`) |
 | `90-install.sh` | full install step order |
 | `92-repair.sh`, `94-check.sh` | repair and diagnostics |
 | `95-menu.sh`, `99-main.sh` | menu and entry point |

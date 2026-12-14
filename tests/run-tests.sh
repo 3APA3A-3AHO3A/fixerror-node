@@ -1653,6 +1653,57 @@ grep -q 'do_step "Проверка выходов для мониторинга"
 rm -rf "$EG"
 
 # --------------------------------------------------------------------------
+head_ "32b. Сторож WARP (warp-watchdog)"
+# --------------------------------------------------------------------------
+WW=$(mktemp -d); mkdir -p "$WW/bin"
+cat > "$WW/bin/warp-cli" <<'STUB'
+#!/bin/bash
+echo "$*" >> "$WW_LOG"
+case "$*" in
+    *settings*) echo "(consumer overrides)	Mode: ${WW_MODE:-WarpProxy on port 6000}" ;;
+    *status*) echo "Status update: ${WW_STATUS:-Connected}" ;;
+esac
+STUB
+cat > "$WW/bin/curl" <<'STUB'
+#!/bin/bash
+[ "${WW_CURL:-ok}" = ok ] && printf 'ip=104.28.1.2\nwarp=on\n' || exit 28
+STUB
+printf '#!/bin/bash\nexit 0\n' > "$WW/bin/logger"
+printf '#!/bin/bash\necho "systemctl $*" >> "$WW_LOG"\n' > "$WW/bin/systemctl"
+printf '#!/bin/bash\nexit 0\n' > "$WW/bin/sleep"
+chmod +x "$WW/bin/"*
+RH_LIB_ONLY=1 bash -c 'source "'"$ROOT"'/setup.sh"; warpwatch_script' > "$WW/warp-watchdog"
+ww() { env PATH="$WW/bin:$PATH" WW_LOG="$WW/log" WATCH_STATE_DIR="$WW/state" WATCH_OFF_FILE="$WW/off" "$@" bash "$WW/warp-watchdog" >/dev/null 2>&1; }
+if bash -n "$WW/warp-watchdog"; then
+    : > "$WW/log"; ww
+    grep -q 'connect' "$WW/log" && bad "здоровый WARP переподключён" || ok "здоровый WARP не трогает"
+    : > "$WW/log"; ww WW_STATUS="Unable" WATCH_GRACE=120
+    grep -qE '(^| )connect' "$WW/log" && bad "переподключил сразу, без ожидания" || ok "первый сбой — только ждёт"
+    echo $(( $(date +%s) - 200 )) > "$WW/state/bad_since"
+    : > "$WW/log"; ww WW_STATUS="Unable"
+    grep -q -- '--accept-tos disconnect' "$WW/log" && grep -q -- '--accept-tos connect' "$WW/log" \
+        && ok "сбой дольше 2 минут — переподключение" || bad "не переподключил после 2 минут"
+    : > "$WW/log"; ww WW_STATUS="Unable"
+    grep -q 'connect' "$WW/log" && bad "переподключает чаще, чем раз в 4 минуты" || ok "пауза между попытками держится"
+    echo 0 > "$WW/state/last_fix"; echo 2 > "$WW/state/attempts"
+    : > "$WW/log"; ww WW_CURL=fail
+    grep -q 'systemctl restart warp-svc' "$WW/log" && ok "третья попытка подряд — перезапуск warp-svc" || bad "нет перезапуска warp-svc на третьей попытке"
+    : > "$WW/log"; ww
+    [ -f "$WW/state/bad_since" ] && bad "после восстановления сбой не сброшен" || ok "после восстановления счётчики сброшены"
+    rm -rf "$WW/state"; echo $(( $(date +%s) - 999 )) > /dev/null
+    mkdir -p "$WW/state"; echo $(( $(date +%s) - 999 )) > "$WW/state/bad_since"
+    : > "$WW/log"; ww WW_STATUS="Unable" WW_MODE="Warp"
+    grep -qE '(^| )connect' "$WW/log" && bad "не в режиме прокси — а сторож подключает" || ok "не режим прокси — сторож ничего не делает"
+    touch "$WW/off"; : > "$WW/log"; ww WW_STATUS="Unable"
+    [ -s "$WW/log" ] && bad "выключенный сторож работает" || ok "файл .off выключает сторожа"
+else
+    bad "скрипт warp-watchdog не проходит bash -n"
+fi
+grep -q 'do_step "Сторож WARP" comp_warpwatch' lib/90-install.sh \
+    && ok "сторож WARP ставится при полной установке" || bad "сторож WARP не входит в установку"
+rm -rf "$WW"
+
+# --------------------------------------------------------------------------
 head_ "30. shellcheck (если установлен)"
 # --------------------------------------------------------------------------
 if command -v shellcheck >/dev/null 2>&1; then

@@ -481,6 +481,14 @@ rh_check() {
         rhc_warn "нет cron rwmon-egress — мониторинг не узнает, если WARP или Psiphon на ноде перестанут работать"
         rhc_fix "проверка выходов: меню, пункт 2 -> 31"
     fi
+    if command -v warp-cli >/dev/null 2>&1; then
+        if [[ -f /etc/cron.d/warp-watchdog && -x /usr/local/sbin/warp-watchdog ]]; then
+            rhc_ok "сторож WARP стоит (cron warp-watchdog)"
+        else
+            rhc_warn "нет сторожа WARP — если warp-cli зависнет, сам он не вернётся"
+            rhc_fix "сторож WARP: меню, пункт 2 -> 32 или sudo bash setup.sh --warp-watchdog"
+        fi
+    fi
 
     # ----------------------------------------------------------------------
     rhc_sect "SSH"
