@@ -20,6 +20,13 @@ if [[ "${1:-}" == "--check" ]]; then
     if ( rh_check "${2:-}" ); then exit 0; else exit 1; fi
 fi
 
+# Только сторож WARP: быстро, без вопросов и без tmux. Xray и ноду не трогает,
+# поэтому годится для раскатки по живым нодам.
+if [[ "${1:-}" == "--warp-watchdog" ]]; then
+    if [[ $EUID -ne 0 ]]; then echo "Нужен root: sudo bash $0 --warp-watchdog"; exit 1; fi
+    if comp_warpwatch; then exit 0; else exit 1; fi
+fi
+
 # Дальше начинается работа, а не чтение: уходим в tmux, чтобы обрыв ssh не
 # бросил установку на середине, и берём замок от второго запуска.
 #

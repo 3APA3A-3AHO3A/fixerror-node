@@ -175,6 +175,7 @@ sudo bash /tmp/setup.sh --repair    # починка без вопросов
 29) xray-клиент для Telegram (ноды в РФ, конфиг из подписки)
 30) Ядро Xray ноды: выбрать сборку и версию, обновить или откатить
 31) Проверка выходов для мониторинга (WARP, warp-cli, Psiphon)
+32) Сторож WARP (переподключает warp-cli при сбое)
 14) Защита диска          15) Обновить ноду  16) Статус ноды
 20) Обновить систему (apt upgrade + перезагрузка)
 17) bench.sh   18) ipregion   19) censorcheck
@@ -214,6 +215,7 @@ sudo bash /tmp/setup.sh --repair    # починка без вопросов
 | Нода | `/opt/remnanode/docker-compose.yml`, network_mode host, каталог `/opt/remnanode/geodata` подключён целиком с записью; владелец каталога ноды — админ-учётка |
 | Geo-базы | установщик кладёт их один раз (с проверкой sha256). Дальше обновляет ядро Xray по блоку `geodata` в конфиг-профиле панели: качает рядом, переименовывает на место и перечитывает без перезапуска. Блок установщик печатает в конце шага, вставить его в профиль нужно самому. Возраст баз раз в 15 минут уходит в node_exporter (`/etc/cron.d/rwmon-geodata`) — мониторинг предупредит, если базы перестали обновляться |
 | Проверка выходов | раз в минуту cron (`/etc/cron.d/rwmon-egress`, скрипт `/usr/local/sbin/rwmon-egress`) ходит в Cloudflare trace через каждый выход, который есть на ноде: интерфейс `warp`, SOCKS warp-cli (6000), SOCKS Psiphon (1080) и напрямую. Результат — работает ли, IP и страна выхода, через Cloudflare ли, задержка — уходит в node_exporter (`rwmon-egress.prom`), мониторинг шлёт алерт «Выход не работает на ноде». Там же память (RSS) и время запуска Xray ноды — для алертов «Память на ноде быстро тает» и «Xray перезапускается». Меню: 2 → 31 |
+| Сторож WARP | раз в минуту cron (`/etc/cron.d/warp-watchdog`, скрипт `/usr/local/sbin/warp-watchdog`) смотрит статус warp-cli и выходит через его SOCKS в Cloudflare trace. Если WARP не работает дольше 2 минут, переподключает его (новый UDP-порт источника: Cloudflare иногда перестаёт отвечать на старый поток, и warp-svc сам не возвращается), каждую третью попытку подряд перезапускает warp-svc; не чаще раза в 4 минуты. Работает только в режиме прокси, Xray и ноду не трогает. Журнал: `journalctl -t warp-watchdog`; выключить на время: `touch /etc/fixerror-node/warp-watchdog.off`. Меню: 2 → 32, без меню: `sudo bash setup.sh --warp-watchdog` |
 | Сайт | Reality: `stub.conf` (self-steal на 127.0.0.1:9443, PROXY protocol). CDN: `<домен>.conf` (443, сайт + XHTTP в Xray) |
 | node-pull | `/usr/local/sbin/node-pull`, ключи в `/etc/node-pull`, `node-pull.timer` |
 | Уведомления | `/usr/local/sbin/remnawave-notify` (тот же скрипт, что на панели), `/etc/remnawave-notify.env`, `remnawave-notify-watch.service`, `@reboot`, PAM |
@@ -314,6 +316,7 @@ sudo bash /tmp/setup.sh --repair    # починка без вопросов
 | `80-notify.sh` | remnawave-notify |
 | `85-extras.sh`, `86-egress.sh` | WARP, Speedtest, warp-native, Psiphon |
 | `87-egressmon.sh` | проверка выходов для мониторинга (`rwmon-egress`) |
+| `88-warpwatch.sh` | сторож WARP: переподключает warp-cli при сбое (`warp-watchdog`) |
 | `90-install.sh` | порядок шагов полной установки |
 | `92-repair.sh`, `94-check.sh` | починка и диагностика |
 | `95-menu.sh`, `99-main.sh` | меню и точка входа |
