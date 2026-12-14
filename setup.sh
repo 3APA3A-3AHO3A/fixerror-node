@@ -3988,6 +3988,22 @@ web_placeholder() {
     return 0
 }
 
+# Лимиты nginx в nginx.conf. Пакетный конфиг Ubuntu даёт worker_connections 768:
+# на 2 vCPU это около 1536 соединений, а CDN-нода в вечерний пик держит ~1350
+# (узлы CDN + пул к Xray). При упоре nginx отбрасывает CDN, тот переподключается,
+# и нагрузка растёт. Правка идемпотентна; копия nginx.conf — в $1 (для отката).
+nginx_tune_limits() {
+    local conf=/etc/nginx/nginx.conf
+    [[ -f "$conf" ]] || return 0
+    cp -a "$conf" "$1"
+    sed -i -E 's/^([[:space:]]*worker_connections)[[:space:]]+[0-9]+;/\1 4096;/' "$conf"
+    if grep -qE '^[[:space:]]*worker_rlimit_nofile' "$conf"; then
+        sed -i -E 's/^([[:space:]]*worker_rlimit_nofile)[[:space:]]+[0-9]+;/\1 16384;/' "$conf"
+    else
+        sed -i '/^worker_processes/a worker_rlimit_nofile 16384;' "$conf"
+    fi
+}
+
 # Пишет конфиг сайта, публикует, проверяет nginx -t; при провале — откат.
 # Чужой файл с тем же именем (без нашей метки) сначала копируется в бэкап.
 comp_web_site() {
@@ -4011,16 +4027,21 @@ comp_web_site() {
     fi
     install -m 644 "$new" "$f"; rm -f "$new"
     ln -sf "$f" "$NGINX_ENABLED/$name"
+    local conf_bak; conf_bak=$(mktemp)
+    nginx_tune_limits "$conf_bak"
 
     if nginx -t >>"$SETUP_LOG" 2>&1; then
         systemctl enable nginx >>"$SETUP_LOG" 2>&1 || true
         systemctl reload nginx >>"$SETUP_LOG" 2>&1 || systemctl restart nginx >>"$SETUP_LOG" 2>&1 || true
         systemctl is-active --quiet nginx || { echo "  [СБОЙ] nginx не запустился (см. $SETUP_LOG)"; return 1; }
         echo "  Опубликован $name, nginx -t прошёл."
+        rm -f "$conf_bak"
         return 0
     fi
     echo "  [СБОЙ] nginx -t не прошёл с новым конфигом:"
     nginx -t 2>&1 | tail -3 | sed 's/^/    /'
+    [[ -s "$conf_bak" ]] && cp -a "$conf_bak" /etc/nginx/nginx.conf
+    rm -f "$conf_bak"
     if [[ -n "$bak" ]]; then
         cp -a "$bak" "$f"; echo "  Прежний $name возвращён."
     else
