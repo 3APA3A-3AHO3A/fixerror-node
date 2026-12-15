@@ -27,6 +27,13 @@ if [[ "${1:-}" == "--warp-watchdog" ]]; then
     if comp_warpwatch; then exit 0; else exit 1; fi
 fi
 
+# Только RPS/RFS (приём сети на все ядра): быстро, без вопросов. Xray и
+# ноду не трогает, годится для раскатки по живым нодам.
+if [[ "${1:-}" == "--rps" ]]; then
+    if [[ $EUID -ne 0 ]]; then echo "Нужен root: sudo bash $0 --rps"; exit 1; fi
+    if comp_rps; then exit 0; else exit 1; fi
+fi
+
 # Дальше начинается работа, а не чтение: уходим в tmux, чтобы обрыв ssh не
 # бросил установку на середине, и берём замок от второго запуска.
 #

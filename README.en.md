@@ -212,6 +212,7 @@ Repair never touches the firewall or the nginx site config, and never reboots. T
 | RKN probers | see below |
 | fail2ban | sshd: 4 tries → 24 h ban; recidive: 1 week |
 | sysctl | `/etc/sysctl.d/99-vpn-tune.conf`: BBR/fq, 16 MB buffers, conntrack 262144, reserved ports `SSH_PORT`, 2222, 9443, 6000, IPv6 off |
+| RPS/RFS | the `fixerror-rps` service spreads receive processing of the main interface over all cores at boot (on a VPS with a single virtio queue all receive work otherwise sits on one core). Does nothing where there is one core or at least as many queues as cores. Installed together with sysctl (menu 2 → 6), alone: `sudo bash setup.sh --rps`. Roll back: `sudo fixerror-rps off && sudo systemctl disable fixerror-rps` |
 | MTU | path measured with don't-fragment pings; below 1500 it is pinned by `mtu-<iface>` and set in `daemon.json` |
 | Docker | `daemon.json`: log rotation 10 MB × 3; systemd journal capped at 1 GB |
 | Node | `/opt/remnanode/docker-compose.yml`, host network, the `/opt/remnanode/geodata` directory mounted whole and writable; the node directory belongs to the admin account |
