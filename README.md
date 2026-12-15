@@ -210,6 +210,7 @@ sudo bash /tmp/setup.sh --repair    # починка без вопросов
 | Проберы РКН | подробно — ниже |
 | fail2ban | sshd: 4 попытки → бан на 24 часа; recidive: бан на неделю |
 | sysctl | `/etc/sysctl.d/99-vpn-tune.conf`: BBR/fq, буферы 16 МБ, conntrack 262144, резерв портов `SSH_PORT`, 2222, 9443, 6000, IPv6 выключен |
+| RPS/RFS | служба `fixerror-rps` при загрузке раздаёт приём сети основного интерфейса на все ядра (на VPS с одной очередью virtio весь приём иначе сидит на одном ядре). Где ядро одно или очередей не меньше, чем ядер, ничего не меняет. Ставится вместе с sysctl (меню 2 → 6), отдельно: `sudo bash setup.sh --rps`. Откат: `sudo fixerror-rps off && sudo systemctl disable fixerror-rps` |
 | MTU | путь замеряется пингом без фрагментации; если меньше 1500 — служба `mtu-<интерфейс>` и тот же MTU в `daemon.json` |
 | Docker | `daemon.json`: ротация логов 10 МБ × 3; журнал systemd — до 1 ГБ |
 | Нода | `/opt/remnanode/docker-compose.yml`, network_mode host, каталог `/opt/remnanode/geodata` подключён целиком с записью; владелец каталога ноды — админ-учётка |

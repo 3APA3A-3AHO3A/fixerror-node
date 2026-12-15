@@ -435,6 +435,21 @@ rh_check() {
         rhc_warn "BBR не включён"
         rhc_fix "sysctl: меню, пункт 2 -> 6"
     fi
+    local rhc_dev rhc_n rhc_q rhc_rps
+    rhc_dev=$(ip -o route show default 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="dev"){print $(i+1); exit}}')
+    if [[ -n "$rhc_dev" && -d "/sys/class/net/$rhc_dev/queues" ]]; then
+        rhc_n=$(nproc)
+        rhc_q=$(find "/sys/class/net/$rhc_dev/queues" -maxdepth 1 -name 'rx-*' | wc -l)
+        rhc_rps=$(tr -d ',0\n' < "/sys/class/net/$rhc_dev/queues/rx-0/rps_cpus" 2>/dev/null)
+        if (( rhc_n <= 1 || rhc_q >= rhc_n )); then
+            rhc_ok "приём сети: ядер $rhc_n, очередей $rhc_q — RPS не нужен"
+        elif [[ -n "$rhc_rps" ]]; then
+            rhc_ok "приём сети раздаётся на все ядра (RPS, $rhc_dev: ядер $rhc_n, очередей $rhc_q)"
+        else
+            rhc_warn "приём сети на одном ядре: $rhc_dev, ядер $rhc_n, очередей $rhc_q, RPS выключен"
+            rhc_fix "RPS: sudo bash setup.sh --rps (или меню, пункт 2 -> 6)"
+        fi
+    fi
     if [[ -f "$SYSCTL_FILE" ]] && grep -q 'ip_local_reserved_ports' "$SYSCTL_FILE"; then
         local rhc_res
         rhc_res=$(sysctl -n net.ipv4.ip_local_reserved_ports 2>/dev/null)

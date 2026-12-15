@@ -226,6 +226,79 @@ comp_sysctl() {
         return 1
     fi
     echo "  BBR включён, зарезервированы порты: $(sysctl -n net.ipv4.ip_local_reserved_ports 2>/dev/null)"
+    comp_rps || return 1
+    return 0
+}
+
+# RPS/RFS. У большинства VPS сетевая карта virtio с одной очередью приёма:
+# всё прерывание и softirq приёма сети сидят на одном ядре, остальные ядра
+# в этом не участвуют. RPS раздаёт обработку принятых пакетов на все ядра,
+# RFS старается отдать пакет тому ядру, где соединение читает процесс
+# (xray, nginx). Где очередей уже не меньше, чем ядер (multiqueue), или ядро
+# одно — скрипт ставит 0, то есть оставляет как есть.
+# Настройки живут в sysfs и сбрасываются перезагрузкой, поэтому их ставит
+# служба fixerror-rps при каждой загрузке. Откат: "fixerror-rps off" и
+# systemctl disable fixerror-rps.
+rps_script_render() {
+    cat <<'EOF'
+#!/bin/bash
+# fixerror-node: RPS/RFS для основного интерфейса (служба fixerror-rps).
+# Без аргументов включает, с аргументом "off" выключает.
+set -u
+FLOWS=32768
+dev=$(ip -o route show default 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="dev"){print $(i+1); exit}}')
+if [ -z "$dev" ] || [ ! -d "/sys/class/net/$dev/queues" ]; then
+    echo "fixerror-rps: нет основного интерфейса, ничего не делаю"
+    exit 0
+fi
+n=$(nproc)
+q=$(find "/sys/class/net/$dev/queues" -maxdepth 1 -name 'rx-*' | wc -l)
+[ "$n" -gt 32 ] && n=32
+if [ "${1:-}" = "off" ] || [ "$n" -le 1 ] || [ "$q" -ge "$n" ]; then
+    mask=0; flows=0; per=0
+else
+    mask=$(printf '%x' $(( (1 << n) - 1 )))
+    flows=$FLOWS
+    per=$(( FLOWS / q ))
+fi
+sysctl -qw net.core.rps_sock_flow_entries="$flows"
+for d in "/sys/class/net/$dev/queues"/rx-*; do
+    echo "$mask" > "$d/rps_cpus"
+    echo "$per" > "$d/rps_flow_cnt"
+done
+echo "fixerror-rps: $dev, ядер $n, очередей приёма $q, rps_cpus=$mask, rps_sock_flow_entries=$flows"
+EOF
+    return 0
+}
+
+comp_rps() {
+    echo ">>> Приём сети на все ядра (RPS/RFS)..."
+    rps_script_render > "$RPS_BIN"
+    chmod 755 "$RPS_BIN"
+    cat > "$RPS_UNIT" <<EOF
+[Unit]
+Description=fixerror-node: RPS/RFS, приём сети на все ядра
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=$RPS_BIN
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload >>"$SETUP_LOG" 2>&1 || true
+    systemctl enable fixerror-rps.service >>"$SETUP_LOG" 2>&1 || true
+    local out
+    if ! out=$("$RPS_BIN" 2>&1); then
+        echo "  [СБОЙ] $RPS_BIN: $out"
+        return 1
+    fi
+    echo "  $out"
+    # Отметить службу запущенной (RemainAfterExit): повторный прогон безвреден
+    systemctl restart fixerror-rps.service >>"$SETUP_LOG" 2>&1 || true
     return 0
 }
 

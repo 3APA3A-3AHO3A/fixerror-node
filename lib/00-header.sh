@@ -128,6 +128,9 @@ CDN_PATH_DEFAULT=""            # путь XHTTP за CDN — только из �
 CDN_XHTTP_PORT_DEFAULT="4443"
 # Шаблоны, общие для всех нод
 SYSCTL_FILE="/etc/sysctl.d/99-vpn-tune.conf"
+# RPS/RFS: раздача приёма сети по ядрам (40-system.sh, comp_rps)
+RPS_BIN="/usr/local/sbin/fixerror-rps"
+RPS_UNIT="/etc/systemd/system/fixerror-rps.service"
 FAIL2BAN_JAIL="/etc/fail2ban/jail.local"
 # Группа, по которой скрипт узнаёт учётки ИИ-агентов (Claude и др. через MCP)
 AGENT_GROUP="ai-agents"

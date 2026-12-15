@@ -134,6 +134,9 @@ CDN_PATH_DEFAULT=""            # путь XHTTP за CDN — только из �
 CDN_XHTTP_PORT_DEFAULT="4443"
 # Шаблоны, общие для всех нод
 SYSCTL_FILE="/etc/sysctl.d/99-vpn-tune.conf"
+# RPS/RFS: раздача приёма сети по ядрам (40-system.sh, comp_rps)
+RPS_BIN="/usr/local/sbin/fixerror-rps"
+RPS_UNIT="/etc/systemd/system/fixerror-rps.service"
 FAIL2BAN_JAIL="/etc/fail2ban/jail.local"
 # Группа, по которой скрипт узнаёт учётки ИИ-агентов (Claude и др. через MCP)
 AGENT_GROUP="ai-agents"
@@ -1529,6 +1532,79 @@ comp_sysctl() {
         return 1
     fi
     echo "  BBR включён, зарезервированы порты: $(sysctl -n net.ipv4.ip_local_reserved_ports 2>/dev/null)"
+    comp_rps || return 1
+    return 0
+}
+
+# RPS/RFS. У большинства VPS сетевая карта virtio с одной очередью приёма:
+# всё прерывание и softirq приёма сети сидят на одном ядре, остальные ядра
+# в этом не участвуют. RPS раздаёт обработку принятых пакетов на все ядра,
+# RFS старается отдать пакет тому ядру, где соединение читает процесс
+# (xray, nginx). Где очередей уже не меньше, чем ядер (multiqueue), или ядро
+# одно — скрипт ставит 0, то есть оставляет как есть.
+# Настройки живут в sysfs и сбрасываются перезагрузкой, поэтому их ставит
+# служба fixerror-rps при каждой загрузке. Откат: "fixerror-rps off" и
+# systemctl disable fixerror-rps.
+rps_script_render() {
+    cat <<'EOF'
+#!/bin/bash
+# fixerror-node: RPS/RFS для основного интерфейса (служба fixerror-rps).
+# Без аргументов включает, с аргументом "off" выключает.
+set -u
+FLOWS=32768
+dev=$(ip -o route show default 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="dev"){print $(i+1); exit}}')
+if [ -z "$dev" ] || [ ! -d "/sys/class/net/$dev/queues" ]; then
+    echo "fixerror-rps: нет основного интерфейса, ничего не делаю"
+    exit 0
+fi
+n=$(nproc)
+q=$(find "/sys/class/net/$dev/queues" -maxdepth 1 -name 'rx-*' | wc -l)
+[ "$n" -gt 32 ] && n=32
+if [ "${1:-}" = "off" ] || [ "$n" -le 1 ] || [ "$q" -ge "$n" ]; then
+    mask=0; flows=0; per=0
+else
+    mask=$(printf '%x' $(( (1 << n) - 1 )))
+    flows=$FLOWS
+    per=$(( FLOWS / q ))
+fi
+sysctl -qw net.core.rps_sock_flow_entries="$flows"
+for d in "/sys/class/net/$dev/queues"/rx-*; do
+    echo "$mask" > "$d/rps_cpus"
+    echo "$per" > "$d/rps_flow_cnt"
+done
+echo "fixerror-rps: $dev, ядер $n, очередей приёма $q, rps_cpus=$mask, rps_sock_flow_entries=$flows"
+EOF
+    return 0
+}
+
+comp_rps() {
+    echo ">>> Приём сети на все ядра (RPS/RFS)..."
+    rps_script_render > "$RPS_BIN"
+    chmod 755 "$RPS_BIN"
+    cat > "$RPS_UNIT" <<EOF
+[Unit]
+Description=fixerror-node: RPS/RFS, приём сети на все ядра
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=$RPS_BIN
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload >>"$SETUP_LOG" 2>&1 || true
+    systemctl enable fixerror-rps.service >>"$SETUP_LOG" 2>&1 || true
+    local out
+    if ! out=$("$RPS_BIN" 2>&1); then
+        echo "  [СБОЙ] $RPS_BIN: $out"
+        return 1
+    fi
+    echo "  $out"
+    # Отметить службу запущенной (RemainAfterExit): повторный прогон безвреден
+    systemctl restart fixerror-rps.service >>"$SETUP_LOG" 2>&1 || true
     return 0
 }
 
@@ -5922,6 +5998,21 @@ rh_check() {
         rhc_warn "BBR не включён"
         rhc_fix "sysctl: меню, пункт 2 -> 6"
     fi
+    local rhc_dev rhc_n rhc_q rhc_rps
+    rhc_dev=$(ip -o route show default 2>/dev/null | awk '{for(i=1;i<NF;i++) if($i=="dev"){print $(i+1); exit}}')
+    if [[ -n "$rhc_dev" && -d "/sys/class/net/$rhc_dev/queues" ]]; then
+        rhc_n=$(nproc)
+        rhc_q=$(find "/sys/class/net/$rhc_dev/queues" -maxdepth 1 -name 'rx-*' | wc -l)
+        rhc_rps=$(tr -d ',0\n' < "/sys/class/net/$rhc_dev/queues/rx-0/rps_cpus" 2>/dev/null)
+        if (( rhc_n <= 1 || rhc_q >= rhc_n )); then
+            rhc_ok "приём сети: ядер $rhc_n, очередей $rhc_q — RPS не нужен"
+        elif [[ -n "$rhc_rps" ]]; then
+            rhc_ok "приём сети раздаётся на все ядра (RPS, $rhc_dev: ядер $rhc_n, очередей $rhc_q)"
+        else
+            rhc_warn "приём сети на одном ядре: $rhc_dev, ядер $rhc_n, очередей $rhc_q, RPS выключен"
+            rhc_fix "RPS: sudo bash setup.sh --rps (или меню, пункт 2 -> 6)"
+        fi
+    fi
     if [[ -f "$SYSCTL_FILE" ]] && grep -q 'ip_local_reserved_ports' "$SYSCTL_FILE"; then
         local rhc_res
         rhc_res=$(sysctl -n net.ipv4.ip_local_reserved_ports 2>/dev/null)
@@ -6526,6 +6617,13 @@ fi
 if [[ "${1:-}" == "--warp-watchdog" ]]; then
     if [[ $EUID -ne 0 ]]; then echo "Нужен root: sudo bash $0 --warp-watchdog"; exit 1; fi
     if comp_warpwatch; then exit 0; else exit 1; fi
+fi
+
+# Только RPS/RFS (приём сети на все ядра): быстро, без вопросов. Xray и
+# ноду не трогает, годится для раскатки по живым нодам.
+if [[ "${1:-}" == "--rps" ]]; then
+    if [[ $EUID -ne 0 ]]; then echo "Нужен root: sudo bash $0 --rps"; exit 1; fi
+    if comp_rps; then exit 0; else exit 1; fi
 fi
 
 # Дальше начинается работа, а не чтение: уходим в tmux, чтобы обрыв ssh не
