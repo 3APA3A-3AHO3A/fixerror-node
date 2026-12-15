@@ -291,11 +291,14 @@ WantedBy=multi-user.target
 EOF
     systemctl daemon-reload >>"$SETUP_LOG" 2>&1 || true
     systemctl enable fixerror-rps.service >>"$SETUP_LOG" 2>&1 || true
-    if ! systemctl restart fixerror-rps.service >>"$SETUP_LOG" 2>&1; then
-        echo "  [СБОЙ] fixerror-rps не отработал: journalctl -u fixerror-rps"
+    local out
+    if ! out=$("$RPS_BIN" 2>&1); then
+        echo "  [СБОЙ] $RPS_BIN: $out"
         return 1
     fi
-    echo "  $(journalctl -u fixerror-rps.service -n 1 -o cat 2>/dev/null)"
+    echo "  $out"
+    # Отметить службу запущенной (RemainAfterExit): повторный прогон безвреден
+    systemctl restart fixerror-rps.service >>"$SETUP_LOG" 2>&1 || true
     return 0
 }
 
