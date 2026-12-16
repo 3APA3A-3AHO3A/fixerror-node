@@ -87,7 +87,7 @@ Do a full system upgrade and reboot first. The installer upgrades packages itsel
 
 Root is required. `sudo bash <(curl ...)` does not work, because sudo closes extra file descriptors.
 
-The script asks every question up front, then runs unattended. If SSH drops, the install keeps going inside tmux; reattach with `sudo tmux attach -t fixerror`. At the end it prints a report and saves it to `/root/node-install-report.txt`.
+The script asks every question up front, then runs unattended. If SSH drops, the install keeps going inside tmux; reattach with `sudo tmux attach -t fixerror`. The mouse wheel scrolls inside tmux (`q` returns to input), select text with Shift held; a hint stays in the bottom line. At the end it prints a report and saves it to `/root/node-install-report.txt`.
 
 Unattended, with an answers file (see [config.example.conf](config.example.conf)):
 
