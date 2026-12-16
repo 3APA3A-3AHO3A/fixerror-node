@@ -928,6 +928,18 @@ ask_agent_key() {
         [[ -z "$k" ]] && break
         if ssh_key_valid "$k"; then
             AGENT_SSH_KEYS="$k"
+            # Агент часто ходит с нескольких машин (ПК, ноутбук) — у каждой свой ключ
+            while true; do
+                read -ep "Ещё один ключ агента, например с другого компьютера (Enter — хватит): " k || k=""
+                k=$(echo "$k" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
+                [[ -z "$k" ]] && break
+                if ssh_key_valid "$k"; then
+                    AGENT_SSH_KEYS+=$'\n'"$k"
+                    echo "  Ключ добавлен."
+                else
+                    echo -e "\e[31m[Ошибка]\e[0m Это не похоже на публичный SSH-ключ — пропускаю."
+                fi
+            done
             read -ep "Имя учётки агента [${AGENT_USER:-claude}]: " k || k=""
             k=$(echo "$k" | tr -d '[:space:]')
             [[ -n "$k" ]] && AGENT_USER="$k"
