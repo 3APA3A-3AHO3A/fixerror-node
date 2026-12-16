@@ -2095,8 +2095,60 @@ rh_session_guard() {
     cmd+='; printf "\n  Готово. Enter — закрыть окно. "; read -r _'
 
     ui_title "Работаю внутри tmux" "если ssh оборвётся: sudo tmux attach -t $RH_SESSION"
-    sleep 2
-    exec tmux new-session -A -s "$RH_SESSION" "$cmd"
+    rh_tmux_hint
+    printf '\n  %sEnter — начать.%s ' "$C_B" "$C_R"
+    read -r _ || true
+
+    # Сессия уже идёт (второй запуск или возврат после обрыва) — подключаемся.
+    if tmux has-session -t "=$RH_SESSION" 2>/dev/null; then
+        rh_tmux_session_opts
+        exec tmux -u attach-session -t "=$RH_SESSION:"
+    fi
+    # Длину истории tmux берёт при создании окна, а не потом. Поэтому сессия
+    # создаётся с окном-заглушкой, настраивается, и только затем открывается
+    # окно с установщиком, а заглушка закрывается. Всё одной командой tmux.
+    # Глобальные настройки (/etc/tmux.conf, -g) не трогаем — только эту сессию.
+    # Внутри цепочки цель не указываем: текущая сессия — только что созданная.
+    if ! tmux -u new-session -d -s "$RH_SESSION" -n wait 'sleep 60' \; \
+            set-option history-limit 50000 \; \
+            new-window -n setup "$cmd" \; \
+            kill-window -t wait 2>/dev/null; then
+        ui_warn "не смог открыть сессию tmux — работаю без неё"
+        ui_info "не закрывайте окно до конца установки"
+        return 0
+    fi
+    rh_tmux_session_opts
+    exec tmux -u attach-session -t "=$RH_SESSION:"
+}
+
+# Мышь и подсказка внизу экрана — только для нашей сессии.
+rh_tmux_session_opts() {
+    # «=имя:» — точное имя сессии; без двоеточия set-option его не находит.
+    local t="=$RH_SESSION:"
+    # Окно одно, список окон не нужен — так подсказка влезает в 80 колонок.
+    tmux set-option -t "$t" mouse on \; \
+         set-option -t "$t" status-left '' \; \
+         set-option -t "$t" status-right-length 80 \; \
+         set-option -w -t "$t" window-status-format '' \; \
+         set-option -w -t "$t" window-status-current-format '' \; \
+         set-option -t "$t" status-right \
+         ' колесо: листать | q: к вводу | Shift+мышь: выделить | Ctrl+B D: свернуть ' \
+         >/dev/null 2>&1 || true
+    return 0
+}
+
+# Что нажимать внутри tmux. Показываем до входа — экран меню потом очищается,
+# а короткая версия всё время висит в строке внизу.
+rh_tmux_hint() {
+    ui_note ""
+    ui_note "${C_B}Внутри tmux:${C_R}"
+    ui_note "  • колесо мыши — листать вывод вверх и вниз;"
+    ui_note "  • пока листаете, ввод не идёт в установщик: q (или долистать вниз) — вернуться;"
+    ui_note "  • выделить и скопировать текст — мышью с зажатым Shift;"
+    ui_note "  • свернуть, не прерывая установку: Ctrl+B, затем D;"
+    ui_note "    вернуться: sudo tmux attach -t $RH_SESSION"
+    ui_note "  • в конце установщик сам попросит Enter — и окно закроется."
+    return 0
 }
 
 # ===== lib/50-security.sh ==============================================
