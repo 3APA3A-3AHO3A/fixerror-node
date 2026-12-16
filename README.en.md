@@ -156,6 +156,8 @@ sudo bash /tmp/setup.sh --check     # diagnostics
 sudo bash /tmp/setup.sh --repair    # repair without questions
 ```
 
+Diagnostics also check the VM's CPU flags: without `aes` + `pclmulqdq` xray does AES-GCM (REALITY) in software, without `avx2` + `bmi2` ChaCha20 (Hysteria) is slow. Only the hoster can fix this (CPU type host or flag passthrough, with a VM restart), so it is a warning, not a repair item.
+
 `check.sh` is a standalone diagnostics-only script. A test guarantees it never changes anything.
 
 #### Components (item 2)

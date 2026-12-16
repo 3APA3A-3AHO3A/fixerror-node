@@ -5708,6 +5708,30 @@ rh_check() {
             rhc_ok "swap: $(swapon --show=SIZE --noheadings 2>/dev/null | tr -d ' \n')"
         fi
     fi
+    # Флаги процессора, которые хостер отдаёт VM. Xray (Go) шифрует AES-GCM
+    # аппаратно только при aes + pclmulqdq: без них REALITY считается программно
+    # и CPU на мегабит в разы выше. ChaCha20 (его Hysteria выбирает без
+    # аппаратного AES) быстрый только при avx2 + bmi2. Чинится только у хостера:
+    # тип CPU host или проброс флагов (нужна перезагрузка VM).
+    if [[ "$(uname -m)" == "x86_64" && -r /proc/cpuinfo ]]; then
+        local rhc_cpuflags rhc_f rhc_missing=""
+        rhc_cpuflags=" $(grep -m1 '^flags' /proc/cpuinfo 2>/dev/null | cut -d: -f2) "
+        for rhc_f in aes pclmulqdq avx2 bmi2; do
+            [[ "$rhc_cpuflags" == *" $rhc_f "* ]] || rhc_missing+=" $rhc_f"
+        done
+        if [[ -n "$rhc_missing" ]]; then
+            rhc_warn "у CPU нет флагов:$rhc_missing ($(grep -m1 '^model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2 | sed 's/^ *//'))"
+            if [[ "$rhc_missing" == *pclmulqdq* || "$rhc_missing" == *" aes"* ]]; then
+                rhc_info "без aes/pclmulqdq xray шифрует AES-GCM программно: REALITY ест в разы больше CPU"
+            fi
+            if [[ "$rhc_missing" == *avx2* || "$rhc_missing" == *bmi2* ]]; then
+                rhc_info "без avx2/bmi2 медленный ChaCha20: дороже Hysteria"
+            fi
+            rhc_fix "CPU: попросить хостера тип CPU host или проброс флагов$rhc_missing (перезагрузка VM)"
+        else
+            rhc_ok "CPU: есть aes, pclmulqdq, avx2, bmi2 (аппаратное шифрование)"
+        fi
+    fi
     local rhc_failed
     rhc_failed=$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | tr '\n' ' ')
     if [[ -n "${rhc_failed// /}" ]]; then
