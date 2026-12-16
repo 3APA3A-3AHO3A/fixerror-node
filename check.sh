@@ -71,6 +71,9 @@ XRAY_FORK_BIN="/opt/remnanode/xray"
 # контейнер целиком, обновляет базы само ядро (блок geodata в профиле панели)
 GEODATA_DIR="/opt/remnanode/geodata"
 GEODATA_URL="https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download"
+# Список заблокированного в РФ (runetfreedom, geosite-ru-only.dat): в ноде лежит
+# как geosite-ru.dat, его читает правило ext:geosite-ru.dat:ru-blocked профилей
+GEODATA_RU_URL="https://github.com/runetfreedom/russia-blocked-geosite/releases/latest/download/geosite-ru-only.dat"
 # node-pull: нода забирает с панели wildcard-сертификат и сайт утилит
 # Защита от проберов РКН: входящие соединения из госсетей и сетей сканеров
 # (списки shadow-netlab/traffic-guard-lists) отбрасываются через ipset
