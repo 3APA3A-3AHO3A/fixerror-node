@@ -88,6 +88,9 @@ XRAY_FORK_BIN="/opt/remnanode/xray"
 # контейнер целиком, обновляет базы само ядро (блок geodata в профиле панели)
 GEODATA_DIR="/opt/remnanode/geodata"
 GEODATA_URL="https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download"
+# Список заблокированного в РФ (runetfreedom, geosite-ru-only.dat): в ноде лежит
+# как geosite-ru.dat, его читает правило ext:geosite-ru.dat:ru-blocked профилей
+GEODATA_RU_URL="https://github.com/runetfreedom/russia-blocked-geosite/releases/latest/download/geosite-ru-only.dat"
 # node-pull: нода забирает с панели wildcard-сертификат и сайт утилит
 # Защита от проберов РКН: входящие соединения из госсетей и сетей сканеров
 # (списки shadow-netlab/traffic-guard-lists) отбрасываются через ipset
@@ -3564,14 +3567,43 @@ geodata_download() {
     rm -rf "$tmp"
     if [[ $changed -eq 1 ]]; then echo "  Базы скачаны и проверены"
     else echo "  Базы не изменились"; fi
+    geodata_download_ru
+    return 0
+}
+
+# geosite-ru.dat (runetfreedom). Профиль с ассетом geosite-ru.dat и правилом
+# ext:geosite-ru.dat:… без файла не стартует: при первом применении конфига нода
+# качает его сама, а в РФ GitHub бывает недоступен — тогда кладётся пустышка и
+# Xray падает. Поэтому кладём файл заранее. Суммы автор не публикует, проверяем
+# размер (настоящий файл — несколько МБ). Не скачался — не сбой установки:
+# предупреждаем, файл подложить вручную до привязки профиля.
+GEODATA_RU_MIN_BYTES=1000000
+geodata_download_ru() {
+    local tmp="$GEODATA_DIR/.geosite-ru.dat.$$" size
+    if ! curl -fsSL --retry 3 --max-time 300 -o "$tmp" "$GEODATA_RU_URL"; then
+        rm -f "$tmp"
+        echo "  ВНИМАНИЕ: geosite-ru.dat не скачался. Если в профиле ноды есть ассет geosite-ru.dat,"
+        echo "  положите файл в $GEODATA_DIR до привязки профиля, иначе Xray не стартует"
+        return 0
+    fi
+    size=$(stat -c %s "$tmp" 2>/dev/null || echo 0)
+    if (( size < GEODATA_RU_MIN_BYTES )); then
+        rm -f "$tmp"
+        echo "  ВНИМАНИЕ: geosite-ru.dat подозрительно мал ($size байт), не кладу"
+        return 0
+    fi
+    if cmp -s "$tmp" "$GEODATA_DIR/geosite-ru.dat"; then rm -f "$tmp"; return 0; fi
+    chmod 644 "$tmp"
+    mv -f "$tmp" "$GEODATA_DIR/geosite-ru.dat"
+    echo "  geosite-ru.dat (заблокированное в РФ) положен"
     return 0
 }
 
 # Блок для конфиг-профиля панели: его вставляют в профиль сами, установщик
 # в панель не ходит. Одна строка на вывод — чтобы скопировать целиком.
 geodata_profile_block() {
-    printf '"geodata": {"cron": "17 1 * * *", "outbound": "DIRECT", "assets": [{"url": "%s/geoip.dat", "file": "geoip.dat"}, {"url": "%s/geosite.dat", "file": "geosite.dat"}]}\n' \
-        "$GEODATA_URL" "$GEODATA_URL"
+    printf '"geodata": {"cron": "17 1 * * *", "outbound": "DIRECT", "assets": [{"url": "%s/geoip.dat", "file": "geoip.dat"}, {"url": "%s/geosite.dat", "file": "geosite.dat"}, {"url": "%s", "file": "geosite-ru.dat"}]}\n' \
+        "$GEODATA_URL" "$GEODATA_URL" "$GEODATA_RU_URL"
 }
 
 # Возраст баз — для мониторинга: раз в 15 минут cron кладёт время изменения
