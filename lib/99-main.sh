@@ -27,6 +27,13 @@ if [[ "${1:-}" == "--warp-watchdog" ]]; then
     if comp_warpwatch; then exit 0; else exit 1; fi
 fi
 
+# Только чистка мёртвых FIN-WAIT-2: быстро, без вопросов. Xray и ноду не
+# трогает, годится для раскатки по живым нодам.
+if [[ "${1:-}" == "--finwait" ]]; then
+    if [[ $EUID -ne 0 ]]; then echo "Нужен root: sudo bash $0 --finwait"; exit 1; fi
+    if comp_finwait; then exit 0; else exit 1; fi
+fi
+
 # Только RPS/RFS (приём сети на все ядра): быстро, без вопросов. Xray и
 # ноду не трогает, годится для раскатки по живым нодам.
 if [[ "${1:-}" == "--rps" ]]; then

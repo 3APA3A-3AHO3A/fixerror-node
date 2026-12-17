@@ -519,6 +519,12 @@ rh_check() {
             rhc_fix "сторож WARP: меню, пункт 2 -> 32 или sudo bash setup.sh --warp-watchdog"
         fi
     fi
+    if [[ -f /etc/cron.d/finwait-reaper && -x /usr/local/sbin/finwait-reaper ]]; then
+        rhc_ok "чистка мёртвых FIN-WAIT-2 стоит (cron finwait-reaper)"
+    else
+        rhc_warn "нет чистки мёртвых FIN-WAIT-2 — брошенные клиентами сокеты Xray копятся тысячами"
+        rhc_fix "чистка FIN-WAIT-2: меню, пункт 2 -> 33 или sudo bash setup.sh --finwait"
+    fi
 
     # ----------------------------------------------------------------------
     rhc_sect "SSH"

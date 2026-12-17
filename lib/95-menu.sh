@@ -117,6 +117,7 @@ components_menu() {
         echo "30) Ядро Xray ноды: выбрать сборку и версию, обновить или откатить"
         echo "31) Проверка выходов для мониторинга (WARP, warp-cli, Psiphon)"
         echo "32) Сторож WARP (переподключает warp-cli при сбое)"
+        echo "33) Чистка мёртвых FIN-WAIT-2 (сокеты, брошенные клиентами)"
         echo "14) Защита диска          15) Обновить ноду  16) Статус ноды"
         echo "20) Обновить систему (apt upgrade + перезагрузка)"
         echo "--- Диагностика ---"
@@ -155,6 +156,7 @@ components_menu() {
             30) menu_step "Ядро Xray ноды"         comp_xray_fork_menu ;;
             31) menu_step "Проверка выходов"       comp_egressmon ;;
             32) menu_step "Сторож WARP"            comp_warpwatch ;;
+            33) menu_step "Чистка FIN-WAIT-2"      comp_finwait ;;
              0) return ;;
              *) echo "Нет такого пункта." ;;
         esac
