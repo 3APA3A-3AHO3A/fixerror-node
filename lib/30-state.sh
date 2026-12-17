@@ -104,9 +104,24 @@ detect_existing_setup() {
         SSH_PORT_DETECTED=1
     fi
     if [[ -z "${ADMIN_USER_DETECTED:-}" ]]; then
-        v=$(find /etc/sudoers.d -maxdepth 1 -name '90-*' -printf '%f\n' 2>/dev/null | head -1)
-        v="${v#90-}"
-        [[ -n "$v" ]] && id "$v" &>/dev/null && ADMIN_USER="$v"
+        # Скрипт пишет /etc/sudoers.d/90-<имя>; на нодах, настроенных руками,
+        # файл назван просто по имени пользователя. Сначала ищем свой формат,
+        # потом файл-по-имени, который действительно даёт этому пользователю sudo.
+        # README, служебная учётка агента (91-agent-*) и файлы с точкой/тильдой
+        # (sudo их не читает) не в счёт.
+        local f name
+        v=""
+        for f in /etc/sudoers.d/90-* /etc/sudoers.d/*; do
+            [[ -f "$f" ]] || continue
+            name=$(basename "$f")
+            case "$name" in README|91-*|*.*|*~) continue ;; esac
+            name="${name#90-}"
+            [[ "$name" =~ ^[a-z_][a-z0-9_-]*$ ]] || continue
+            id "$name" &>/dev/null || continue
+            grep -qE "^[[:space:]]*${name}[[:space:]]" "$f" 2>/dev/null || continue
+            v="$name"; break
+        done
+        [[ -n "$v" ]] && ADMIN_USER="$v"
         ADMIN_USER_DETECTED=1
     fi
 
