@@ -1694,6 +1694,17 @@ if bash -n "$WW/warp-watchdog"; then
     mkdir -p "$WW/state"; echo $(( $(date +%s) - 999 )) > "$WW/state/bad_since"
     : > "$WW/log"; ww WW_STATUS="Unable" WW_MODE="Warp"
     grep -qE '(^| )connect' "$WW/log" && bad "не в режиме прокси — а сторож подключает" || ok "не режим прокси — сторож ничего не делает"
+    # ночная чистка памяти (--mem): stub /proc/<pid>/status через WW_PROC
+    rm -rf "$WW/state"; mkdir -p "$WW/state"
+    printf '#!/bin/bash\necho "systemctl $*" >> "$WW_LOG"\ncase "$*" in *MainPID*) echo "$WW_PID";; esac\n' > "$WW/bin/systemctl"; chmod +x "$WW/bin/systemctl"
+    : > "$WW/log"; env WW_PID=$$ PATH="$WW/bin:$PATH" WW_LOG="$WW/log" WATCH_STATE_DIR="$WW/state" WATCH_OFF_FILE="$WW/off" MEM_ANY_HOUR=1 WATCH_CONF_FILE="$WW/conf" bash "$WW/warp-watchdog" --mem >/dev/null 2>&1
+    grep -q 'systemctl restart warp-svc' "$WW/log" && bad "--mem: перезапуск при малой памяти" || ok "--mem: память ниже порога — не трогает"
+    echo 'MEM_LIMIT_MB=0' > "$WW/conf"
+    : > "$WW/log"; env WW_PID=$$ PATH="$WW/bin:$PATH" WW_LOG="$WW/log" WATCH_STATE_DIR="$WW/state" WATCH_OFF_FILE="$WW/off" MEM_ANY_HOUR=1 WATCH_CONF_FILE="$WW/conf" bash "$WW/warp-watchdog" --mem >/dev/null 2>&1
+    grep -q 'systemctl restart warp-svc' "$WW/log" && ok "--mem: выше порога — перезапуск warp-svc" || bad "--mem: нет перезапуска выше порога"
+    echo 'MEM_LIMIT_MB=0' > "$WW/conf"; echo "MEM_HOUR=$(( (10#$(TZ=Europe/Moscow date +%H) + 12) % 24 ))" >> "$WW/conf"
+    : > "$WW/log"; env WW_PID=$$ PATH="$WW/bin:$PATH" WW_LOG="$WW/log" WATCH_STATE_DIR="$WW/state" WATCH_OFF_FILE="$WW/off" WATCH_CONF_FILE="$WW/conf" bash "$WW/warp-watchdog" --mem >/dev/null 2>&1
+    grep -q 'systemctl restart warp-svc' "$WW/log" && bad "--mem: перезапуск не в свой час" || ok "--mem: не в свой час — не трогает"
     touch "$WW/off"; : > "$WW/log"; ww WW_STATUS="Unable"
     [ -s "$WW/log" ] && bad "выключенный сторож работает" || ok "файл .off выключает сторожа"
 else

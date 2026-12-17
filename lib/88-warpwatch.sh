@@ -7,6 +7,10 @@
 #  статус и пробует выйти в интернет через SOCKS warp-cli; если плохо дольше
 #  WATCH_GRACE секунд — переподключает, каждую третью попытку подряд
 #  перезапускает warp-svc. Xray и ноду не трогает.
+#  Ночная чистка памяти (--mem, cron раз в час): warp-svc со временем
+#  раздувается (сотни МБ за несколько дней). Если в MEM_HOUR по Москве он
+#  занимает больше MEM_LIMIT_MB (память + swap), сторож перезапускает его.
+#  Настройки: /etc/fixerror-node/warp-watchdog.conf (MEM_LIMIT_MB, MEM_HOUR).
 #  Выключить на время: touch /etc/fixerror-node/warp-watchdog.off
 # ─────────────────────────────────────────────────────────────
 
@@ -26,6 +30,11 @@ GRACE=${WATCH_GRACE:-120}          # сколько секунд терпеть 
 COOLDOWN=${WATCH_COOLDOWN:-240}    # не чаще одного переподключения за столько секунд
 STATE_DIR=${WATCH_STATE_DIR:-/run/warp-watchdog}
 OFF_FILE=${WATCH_OFF_FILE:-/etc/fixerror-node/warp-watchdog.off}
+CONF_FILE=${WATCH_CONF_FILE:-/etc/fixerror-node/warp-watchdog.conf}
+MEM_LIMIT_MB=400                   # порог памяти warp-svc (RSS + swap), МБ
+MEM_HOUR=04                        # час ночной проверки, по Москве
+# shellcheck disable=SC1090
+[ -r "$CONF_FILE" ] && . "$CONF_FILE"
 URL="https://www.cloudflare.com/cdn-cgi/trace"
 
 log() { logger -t warp-watchdog -- "$*" 2>/dev/null || true; echo "$*"; }
@@ -34,7 +43,11 @@ command -v warp-cli >/dev/null 2>&1 || exit 0
 [ -e "$OFF_FILE" ] && exit 0
 mkdir -p "$STATE_DIR" || exit 0
 exec 9>"$STATE_DIR/lock"
-flock -n 9 || exit 0
+if [ "${1:-}" = "--mem" ]; then
+    flock -w 90 9 || exit 0        # дождаться минутной проверки, если она идёт
+else
+    flock -n 9 || exit 0
+fi
 
 wc_() { timeout 20 warp-cli --accept-tos "$@" 2>/dev/null; }
 
@@ -42,6 +55,39 @@ wc_() { timeout 20 warp-cli --accept-tos "$@" 2>/dev/null; }
 # сервера в туннель, и сервер пропадает из сети — такое сторож не трогает.
 settings=$(wc_ settings) || exit 0
 printf '%s\n' "$settings" | grep -qiE 'mode:.*proxy' || exit 0
+
+# Ночная чистка памяти: раз в сутки, только если warp-svc раздулся.
+if [ "${1:-}" = "--mem" ]; then
+    [ $(( 10#$(TZ=Europe/Moscow date +%H) )) -eq $(( 10#${MEM_HOUR} )) ] || [ -n "${MEM_ANY_HOUR:-}" ] || exit 0
+    pid=$(systemctl show -p MainPID --value warp-svc 2>/dev/null)
+    [ -n "$pid" ] && [ "$pid" != 0 ] && [ -r "/proc/$pid/status" ] || exit 0
+    kb=$(awk '/^(VmRSS|VmSwap):/ {s += $2} END {print s + 0}' "/proc/$pid/status")
+    mb=$(( kb / 1024 ))
+    if [ "$mb" -le "$MEM_LIMIT_MB" ]; then
+        log "память warp-svc ${mb} МБ (порог ${MEM_LIMIT_MB}) — не трогаю"
+        exit 0
+    fi
+    log "память warp-svc ${mb} МБ больше порога ${MEM_LIMIT_MB}: плановый перезапуск warp-svc"
+    systemctl restart warp-svc 2>/dev/null
+    sleep 5
+    wc_ connect >/dev/null
+    echo "$(date +%s)" > "$STATE_DIR/last_fix"
+    ok=0
+    for i in 1 2 3 4 5 6; do
+        sleep 5
+        if curl -fsS --max-time 10 --socks5-hostname "127.0.0.1:$WARP_PORT" "$URL" 2>/dev/null | grep -qE '^warp=(on|plus)$'; then
+            ok=1; break
+        fi
+    done
+    pid=$(systemctl show -p MainPID --value warp-svc 2>/dev/null)
+    after=$(awk '/^(VmRSS|VmSwap):/ {s += $2} END {print int(s / 1024)}' "/proc/$pid/status" 2>/dev/null)
+    if [ "$ok" = 1 ]; then
+        log "после перезапуска WARP работает, память warp-svc ${after:-?} МБ"
+    else
+        log "после перезапуска WARP пока не работает — дальше чинит минутная проверка"
+    fi
+    exit 0
+fi
 
 status=$(wc_ status | head -1 | sed 's/^Status update: *//')
 healthy=0
@@ -90,7 +136,7 @@ EOF
 }
 
 comp_warpwatch() {
-    echo ">>> Сторож WARP (переподключение warp-cli при сбое)..."
+    echo ">>> Сторож WARP (переподключение warp-cli при сбое, ночная чистка памяти)..."
     if ! command -v warp-cli >/dev/null 2>&1; then
         echo "  warp-cli не установлен — сторожить нечего. Пропускаю."
         return 0
@@ -100,6 +146,8 @@ comp_warpwatch() {
     cat > "$WARPWATCH_CRON" <<EOF
 # fixerror-node: сторож WARP — переподключает warp-cli, если он не работает дольше 2 минут
 * * * * * root $WARPWATCH_BIN >/dev/null 2>&1
+# раз в час: в 04 ч по Москве перезапускает warp-svc, если он занял больше 400 МБ (память + swap)
+7 * * * * root $WARPWATCH_BIN --mem >/dev/null 2>&1
 EOF
     chmod 644 "$WARPWATCH_CRON"
     "$WARPWATCH_BIN" >/dev/null 2>&1 || true
