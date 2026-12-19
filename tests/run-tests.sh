@@ -1582,8 +1582,8 @@ LG=$(RH_LIB_ONLY=1 bash -c '
     source "'"$ROOT"'/setup.sh"
     RKN_RSYSLOG_CONF="'"$RK"'/rsyslog.d/21-rkn-block.conf"; RKN_LOGROTATE_CONF="'"$RK"'/logrotate"
     RKN_LOG_FILE="'"$RK"'/rkn-block.log"; SETUP_LOG=/dev/null; mkdir -p "'"$RK"'/rsyslog.d"
-    rsyslogd() { :; }; systemctl() { :; }; export -f rsyslogd
-    command() { [[ "$2" == rsyslogd ]] && return 0; builtin command "$@"; }
+    systemctl() { [[ "$1 $2" == "is-active --quiet" ]] && [[ -n "${RSYS_ON:-}" ]] && return 0; [[ "$1" != is-active ]]; }
+    RSYS_ON=1
     rkn_write_logging && echo written
 ' 2>&1)
 if [[ "$LG" == *written* ]] && grep -q ':msg, contains, "\[RKN-BLOCK\] "' "$RK/rsyslog.d/21-rkn-block.conf" \
@@ -1591,6 +1591,15 @@ if [[ "$LG" == *written* ]] && grep -q ':msg, contains, "\[RKN-BLOCK\] "' "$RK/r
    && grep -q 'maxsize 50M' "$RK/logrotate" && grep -q "^$RK/rkn-block.log {" "$RK/logrotate"; then
     ok "журнал: rsyslog пишет в отдельный файл и дальше не пускает, logrotate: сутки, 14 копий, до 50 МБ"
 else bad "журнал: $LG"; fi
+RH_LIB_ONLY=1 bash -c '
+    source "'"$ROOT"'/setup.sh"
+    RKN_RSYSLOG_CONF="'"$RK"'/rsyslog.d/21-rkn-block.conf"; RKN_LOGROTATE_CONF="'"$RK"'/logrotate"
+    RKN_LOG_FILE="'"$RK"'/rkn-block2.log"; SETUP_LOG=/dev/null
+    systemctl() { [[ "$1" == is-active ]] && return 3; echo "systemctl $*" >> "'"$RK"'/sc.log"; }
+    rkn_write_logging
+' >/dev/null 2>&1
+[[ ! -e "$RK/rsyslog.d/21-rkn-block.conf" && ! -e "$RK/sc.log" && ! -e "$RK/rkn-block2.log" ]] \
+    && ok "журнал: выключенный rsyslog не включается, записи остаются в journald" || bad "журнал: тронул выключенный rsyslog"
 rm -rf "$RK"
 
 # --------------------------------------------------------------------------

@@ -34,6 +34,7 @@ rkn_log_enabled() {
 # (и не пускает дальше — в kern.log и syslog они не двоятся), logrotate режет
 # его каждый день и по размеру. Без rsyslog записи остаются только в journald,
 # у которого свои лимиты размера; rkn-block --stats читает оттуда.
+# Где rsyslog выключен, его не включаем: журнал остаётся в journald.
 rkn_write_logging() {
     if ! rkn_log_enabled; then
         rkn_remove_logging
@@ -54,7 +55,9 @@ $RKN_LOG_FILE {
     endscript
 }
 CONF
-    if [[ -d "$(dirname "$RKN_RSYSLOG_CONF")" ]] && command -v rsyslogd >/dev/null 2>&1; then
+    # Только если rsyslog уже работает: где его выключили, не включаем ради
+    # журнала — он начал бы писать и все остальные файлы в /var/log
+    if [[ -d "$(dirname "$RKN_RSYSLOG_CONF")" ]] && systemctl is-active --quiet rsyslog 2>/dev/null; then
         cat <<CONF > "$RKN_RSYSLOG_CONF"
 # fixerror-node: журнал отброшенных защитой от проберов РКН — в свой файл
 :msg, contains, "$RKN_LOG_PREFIX" -$RKN_LOG_FILE
@@ -65,6 +68,8 @@ CONF
             getent passwd syslog >/dev/null 2>&1 && chown syslog:adm "$RKN_LOG_FILE" 2>/dev/null
         fi
         systemctl restart rsyslog >>"$SETUP_LOG" 2>&1 || true
+    else
+        rm -f "$RKN_RSYSLOG_CONF"
     fi
     return 0
 }
@@ -73,7 +78,7 @@ CONF
 rkn_remove_logging() {
     if [[ -f "$RKN_RSYSLOG_CONF" ]]; then
         rm -f "$RKN_RSYSLOG_CONF"
-        systemctl restart rsyslog >>"$SETUP_LOG" 2>&1 || true
+        systemctl is-active --quiet rsyslog 2>/dev/null && { systemctl restart rsyslog >>"$SETUP_LOG" 2>&1 || true; }
     fi
     return 0
 }
@@ -421,7 +426,7 @@ comp_rkn_block() {
         if [[ -f "$RKN_RSYSLOG_CONF" ]]; then
             echo "  Журнал отброшенных: $RKN_LOG_FILE (не больше $RKN_LOG_LIMIT, ротация раз в сутки, 14 дней)"
         else
-            echo "  Журнал отброшенных: journalctl -k -g RKN-BLOCK (rsyslog нет, отдельного файла не будет)"
+            echo "  Журнал отброшенных: journalctl -k -g RKN-BLOCK (rsyslog не работает — отдельного файла нет)"
         fi
         echo "  Кто стучался: sudo rkn-block --stats"
     fi
