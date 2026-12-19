@@ -82,7 +82,7 @@ PSIPHON_URL="https://raw.githubusercontent.com/Chara-Freedom/vps-psiphon/main/ps
 # 2 -> 30, там же выбор: официальный Xray-core или форк), а не то, что
 # случается само при передеплое.
 XRAY_FORK_REPO="${XRAY_FORK_REPO:-Medium1992/Xray-core-fork}"
-XRAY_FORK_TAG="${XRAY_FORK_TAG:-v26.11.9-h2Flow-10}"
+XRAY_FORK_TAG="${XRAY_FORK_TAG:-v26.11.9-h2Flow-11}"
 XRAY_FORK_BIN="/opt/remnanode/xray"
 # Geo-базы для Xray внутри ноды (Loyalsoldier): каталог подключается в
 # контейнер целиком, обновляет базы само ядро (блок geodata в профиле панели)
