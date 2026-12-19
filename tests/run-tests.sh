@@ -1481,7 +1481,7 @@ RH_LIB_ONLY=1 bash -c '
 mkdir -p "$RK/lists" "$RK/bin"
 { printf '# Networks announced by AS1\r\n'
   for i in $(seq 1 300); do printf '10.%d.%d.0/24\r\n' $((i/250)) $((i%250)); done
-  echo "10.9.9.0/24# Networks announced by AS2"; echo "11.0.0.0/8"; echo "мусор"; echo; echo "2a00:1::/32"; echo "2a00::/16"
+  echo "10.9.9.0/24# Networks announced by AS2"; echo "11.0.0.0/8"; echo "мусор"; echo; echo "2a00:1::/32"; echo "2a00::/16"; printf '10.7.7.0/24'   # без перевода строки в конце файла
 } > "$RK/lists/a.list"
 for i in $(seq 1 300); do printf '172.%d.%d.0/24\n' $((16+i/250)) $((i%250)); done > "$RK/lists/b.list"
 echo "10.0.1.0/24" >> "$RK/lists/b.list"   # повтор из первого списка
@@ -1502,8 +1502,9 @@ rkrun() { env PATH="$RK/bin:$PATH" RK_LOG="$RK/ipset.log" RKN_LISTS_URL="file://
               RKN_EXTRA_URLS="${EXTRA:-}" RKN_SAVE="$RK/save.list" RKN_ALLOW_FILE="$RK/allow" bash "$RK/rkn-block" ${2:-} 2>&1; }
 OUT=$(rkrun "a.list b.list" --print); RC=$?
 if [[ $RC == 0 ]] && grep -qx '10.0.1.0/24' <<< "$OUT" && grep -qx '2a00:1::/32' <<< "$OUT" \
-   && grep -qx '10.9.9.0/24' <<< "$OUT" && [[ $(grep -cx '10.0.1.0/24' <<< "$OUT") == 1 ]]; then
-    ok "списки разбираются: IPv4 и IPv6, комментарии (и в конце строки) и переводы строк Windows не мешают, повторы схлопываются"
+   && grep -qx '10.9.9.0/24' <<< "$OUT" && [[ $(grep -cx '10.0.1.0/24' <<< "$OUT") == 1 ]] \
+   && grep -qx '10.7.7.0/24' <<< "$OUT" && grep -qx '172.16.1.0/24' <<< "$OUT"; then
+    ok "списки разбираются: IPv4 и IPv6, комментарии (и в конце строки) и переводы строк Windows не мешают, повторы схлопываются, файл без перевода строки в конце не слипается со следующим"
 else bad "разбор списков: код $RC, $(head -3 <<< "$OUT")"; fi
 ! grep -q '11.0.0.0/8\|2a00::/16\|мусор' <<< "$OUT" && grep -q 'пропущено строк: 3' <<< "$OUT" \
     && ok "слишком широкие сети и мусор не берутся (их видно в сообщении)" || bad "широкая сеть или мусор попали в набор"
