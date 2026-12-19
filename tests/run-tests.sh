@@ -1448,10 +1448,14 @@ R=$(RH_LIB_ONLY=1 bash -c '
     UFW_BEFORE="'"$RK"'/before.rules"; UFW_BEFORE6="'"$RK"'/before6.rules"
     rkn_rules_apply && rkn_rules_apply && torrent_rules_apply && echo applied
 ' 2>&1)
-n4=$(grep -c -- '--match-set rkn-block src' "$RK/before.rules")
-n6=$(grep -c -- '--match-set rkn-block6 src' "$RK/before6.rules")
-if [[ "$R" == applied && "$n4" == 1 && "$n6" == 1 ]]; then ok "правило РКН: по одной строке в before.rules и before6.rules и после повторного запуска"
-else bad "правило РКН: '$R', строк IPv4 $n4, IPv6 $n6"; fi
+n4=$(grep -c -- '--match-set rkn-block src -j DROP' "$RK/before.rules")
+n6=$(grep -c -- '--match-set rkn-block6 src -j DROP' "$RK/before6.rules")
+l4=$(grep -c -- '--match-set rkn-block src -m limit .* -j LOG' "$RK/before.rules")
+l6=$(grep -c -- '--match-set rkn-block6 src -m limit .* -j LOG' "$RK/before6.rules")
+if [[ "$R" == applied && "$n4$n6$l4$l6" == 1111 ]]; then ok "правило РКН: по одной строке журнала и DROP в before.rules и before6.rules и после повторного запуска"
+else bad "правило РКН: '$R', строк DROP $n4/$n6, LOG $l4/$l6"; fi
+[[ $(grep -n -- '--match-set rkn-block src' "$RK/before.rules" | head -1) == *'-j LOG --log-prefix "[RKN-BLOCK] "'* ]] \
+    && ok "журнал стоит перед DROP, с лимитом и меткой" || bad "строка журнала не перед DROP или без метки"
 grep -q -- '-A ufw-before-input -m conntrack --ctstate NEW -m set --match-set rkn-block src -j DROP' "$RK/before.rules" \
     && grep -q -- '-A ufw6-before-input -m conntrack --ctstate NEW -m set --match-set rkn-block6 src -j DROP' "$RK/before6.rules" \
     && ok "режутся только новые входящие (ответы на исходящие проходят)" || bad "правило РКН без --ctstate NEW или не в той цепочке"
@@ -1465,6 +1469,13 @@ RH_LIB_ONLY=1 bash -c '
 if ! grep -q 'rkn-block' "$RK/before.rules" "$RK/before6.rules" && grep -q 'BitTorrent protocol' "$RK/before.rules"; then
     ok "выключение убирает только правило РКН"
 else bad "выключение РКН оставило правило или убрало чужое"; fi
+RH_LIB_ONLY=1 bash -c '
+    source "'"$ROOT"'/setup.sh"
+    UFW_BEFORE="'"$RK"'/before.rules"; UFW_BEFORE6="'"$RK"'/before6.rules"; RKN_LOG=n
+    rkn_rules_apply
+' >/dev/null 2>&1
+[[ $(grep -c -- '--match-set rkn-block src -j DROP' "$RK/before.rules") == 1 ]] && ! grep -q -- '-j LOG' "$RK/before.rules" \
+    && ok "RKN_LOG=n: только DROP, без журнала" || bad "RKN_LOG=n: журнал остался или DROP пропал"
 
 # Скрипт обновления: списки — локальные файлы, ipset — заглушка, которая пишет, что ей дали
 mkdir -p "$RK/lists" "$RK/bin"
@@ -1488,7 +1499,7 @@ RH_LIB_ONLY=1 bash -c '
     rkn_write_updater
 ' >/dev/null 2>&1
 rkrun() { env PATH="$RK/bin:$PATH" RK_LOG="$RK/ipset.log" RKN_LISTS_URL="file://$RK/lists" RKN_LISTS="$1" \
-              RKN_SAVE="$RK/save.list" RKN_ALLOW_FILE="$RK/allow" bash "$RK/rkn-block" ${2:-} 2>&1; }
+              RKN_EXTRA_URLS="${EXTRA:-}" RKN_SAVE="$RK/save.list" RKN_ALLOW_FILE="$RK/allow" bash "$RK/rkn-block" ${2:-} 2>&1; }
 OUT=$(rkrun "a.list b.list" --print); RC=$?
 if [[ $RC == 0 ]] && grep -qx '10.0.1.0/24' <<< "$OUT" && grep -qx '2a00:1::/32' <<< "$OUT" \
    && grep -qx '10.9.9.0/24' <<< "$OUT" && [[ $(grep -cx '10.0.1.0/24' <<< "$OUT") == 1 ]]; then
@@ -1499,6 +1510,19 @@ else bad "разбор списков: код $RC, $(head -3 <<< "$OUT")"; fi
 grep -qx '203.0.113.10 nomatch' <<< "$OUT" && grep -qx '10.0.5.7 nomatch' <<< "$OUT" \
     && ok "IP панели и свои исключения не блокируются (nomatch)" || bad "исключений нет в наборе"
 [[ ! -e "$RK/ipset.log" && ! -e "$RK/save.list" ]] && ok "--print ничего не меняет" || bad "--print тронул ipset или файлы"
+
+# Запасной источник: годный берётся, короткий и несуществующий пропускаются,
+# обновление по основным спискам при этом идёт
+for i in $(seq 1 30); do echo "192.0.$i.1"; done > "$RK/lists/x.txt"; echo "192.0.99.0/24" >> "$RK/lists/x.txt"
+printf '192.0.200.1\n' > "$RK/lists/short.txt"
+OUT=$(EXTRA="file://$RK/lists/x.txt file://$RK/lists/short.txt file://$RK/lists/nope.txt" rkrun "a.list b.list" --print); RC=$?
+if [[ $RC == 0 ]] && grep -qx '192.0.99.0/24' <<< "$OUT" && ! grep -q '192.0.200.1' <<< "$OUT" \
+   && grep -q 'запасных источников 1 из 3' <<< "$OUT" && grep -q 'похоже, сломан' <<< "$OUT" && grep -q 'не скачался' <<< "$OUT"; then
+    ok "запасной источник: годный добавляется, короткий и недоступный пропускаются, обновление идёт"
+else bad "запасной источник: код $RC, $(tail -4 <<< "$OUT")"; fi
+OUT=$(EXTRA="file://$RK/lists/x.txt" rkrun "b.list" --print); RC=$?
+[[ $RC != 0 ]] && grep -q 'похоже, они сломаны' <<< "$OUT" \
+    && ok "запасной источник не спасает сломанные основные списки" || bad "запасной источник при сломанных основных: код $RC"
 
 OUT=$(rkrun "a.list b.list"); RC=$?
 if [[ $RC == 0 ]] && grep -q 'ipset swap rkn-block-new rkn-block$' "$RK/ipset.log" \
@@ -1528,6 +1552,45 @@ rm -f "$RK/save.list"; : > "$RK/ipset.log"
 OUT=$(rkrun "a.list" --restore); RC=$?
 [[ $RC == 0 ]] && grep -q 'ipset create -exist rkn-block6' "$RK/ipset.log" \
     && ok "без копии при загрузке создаются пустые наборы — ufw всё равно стартует" || bad "--restore без копии: код $RC"
+# --stats: счётчики из iptables и разбор журнала (journalctl и iptables — заглушки)
+cat > "$RK/bin/journalctl" <<'FAKE'
+#!/bin/bash
+echo "[RKN-BLOCK] IN=eth0 OUT= MAC=00 SRC=198.51.100.7 DST=192.0.2.1 LEN=44 PROTO=TCP SPT=4444 DPT=443 WINDOW=1024 SYN"
+echo "[RKN-BLOCK] IN=eth0 OUT= MAC=00 SRC=198.51.100.7 DST=192.0.2.1 LEN=44 PROTO=TCP SPT=4445 DPT=443 WINDOW=1024 SYN"
+echo "[RKN-BLOCK] IN=eth0 OUT= MAC=00 SRC=198.51.100.9 DST=192.0.2.1 LEN=60 PROTO=UDP SPT=5000 DPT=8443"
+echo "[UFW BLOCK] IN=eth0 SRC=203.0.113.5 PROTO=TCP DPT=22"
+FAKE
+cat > "$RK/bin/iptables" <<'FAKE'
+#!/bin/bash
+echo "Chain ufw-before-input (1 references)"
+echo "    pkts      bytes target     prot opt in     out     source               destination"
+echo "      40     2400 LOG        all  --  *      *       0.0.0.0/0            0.0.0.0/0            ctstate NEW match-set rkn-block src limit: avg 10/min burst 20 LOG flags 0 level 4 prefix \"[RKN-BLOCK] \""
+echo "     123     7380 DROP       all  --  *      *       0.0.0.0/0            0.0.0.0/0            ctstate NEW match-set rkn-block src"
+FAKE
+cp "$RK/bin/iptables" "$RK/bin/ip6tables"; sed -i 's/rkn-block src/rkn-block6 src/' "$RK/bin/ip6tables"
+chmod +x "$RK/bin/journalctl" "$RK/bin/iptables" "$RK/bin/ip6tables"
+OUT=$(rkrun "a.list" --stats); RC=$?
+if [[ $RC == 0 ]] && grep -q 'IPv4 123 пакетов' <<< "$OUT" && grep -q 'IPv6 123 пакетов' <<< "$OUT" \
+   && grep -q 'Записей в журнале за 24 ч: 3' <<< "$OUT" && grep -qE '^ +2  198\.51\.100\.7$' <<< "$OUT" \
+   && grep -qE '^ +2  TCP/443$' <<< "$OUT" && grep -q 'Разных адресов: 2' <<< "$OUT" && ! grep -q '203.0.113.5' <<< "$OUT"; then
+    ok "--stats: отброшенные пакеты по счётчику DROP, источники и порты из журнала, чужие записи не берутся"
+else bad "--stats: код $RC, $OUT"; fi
+OUT=$(rkrun "a.list" "--stats x"); [[ $? != 0 ]] && ok "--stats: часы проверяются" || bad "--stats принял не число"
+
+# Журнал: rsyslog уводит записи в свой файл, logrotate режет его
+LG=$(RH_LIB_ONLY=1 bash -c '
+    source "'"$ROOT"'/setup.sh"
+    RKN_RSYSLOG_CONF="'"$RK"'/rsyslog.d/21-rkn-block.conf"; RKN_LOGROTATE_CONF="'"$RK"'/logrotate"
+    RKN_LOG_FILE="'"$RK"'/rkn-block.log"; SETUP_LOG=/dev/null; mkdir -p "'"$RK"'/rsyslog.d"
+    rsyslogd() { :; }; systemctl() { :; }; export -f rsyslogd
+    command() { [[ "$2" == rsyslogd ]] && return 0; builtin command "$@"; }
+    rkn_write_logging && echo written
+' 2>&1)
+if [[ "$LG" == *written* ]] && grep -q ':msg, contains, "\[RKN-BLOCK\] "' "$RK/rsyslog.d/21-rkn-block.conf" \
+   && grep -qx '& stop' "$RK/rsyslog.d/21-rkn-block.conf" && grep -q 'rotate 14' "$RK/logrotate" \
+   && grep -q 'maxsize 50M' "$RK/logrotate" && grep -q "^$RK/rkn-block.log {" "$RK/logrotate"; then
+    ok "журнал: rsyslog пишет в отдельный файл и дальше не пускает, logrotate: сутки, 14 копий, до 50 МБ"
+else bad "журнал: $LG"; fi
 rm -rf "$RK"
 
 # --------------------------------------------------------------------------

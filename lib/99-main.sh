@@ -41,6 +41,20 @@ if [[ "${1:-}" == "--rps" ]]; then
     if comp_rps; then exit 0; else exit 1; fi
 fi
 
+# Только защита от проберов РКН: поставить или обновить (скрипт, таймер,
+# журнал отброшенных, правило ufw) без вопросов и без tmux. Xray и ноду не
+# трогает. Годится и для серверов без ноды (панель, сайт): нужен включённый
+# ufw; свои исключения — заранее в /etc/fixerror-node/rkn-allow.txt.
+if [[ "${1:-}" == "--rkn-block" ]]; then
+    if [[ $EUID -ne 0 ]]; then echo "Нужен root: sudo bash $0 --rkn-block"; exit 1; fi
+    if [[ -f "$INSTALL_STATE" ]]; then
+        # shellcheck disable=SC1090
+        source "$INSTALL_STATE"
+    fi
+    RKN_BLOCK="y"
+    if comp_rkn_block; then exit 0; else exit 1; fi
+fi
+
 # Дальше начинается работа, а не чтение: уходим в tmux, чтобы обрыв ssh не
 # бросил установку на середине, и берём замок от второго запуска.
 #

@@ -428,6 +428,11 @@ rh_check() {
                     rhc_warn "защита от проберов РКН: списки не обновлялись $rhc_rkn_age дн. (journalctl -t rkn-block)"
                 else
                     rhc_ok "защита от проберов РКН: $rhc_rkn сетей IPv4, $(rkn_set_count rkn-block6) IPv6, режутся новые входящие"
+                    if ! iptables -S ufw-before-input 2>/dev/null | grep -q -- '--match-set rkn-block src .*-j LOG'; then
+                        rhc_info "журнала отброшенных нет (обновить защиту: sudo bash setup.sh --rkn-block)"
+                    else
+                        rhc_info "журнал отброшенных: sudo rkn-block --stats"
+                    fi
                 fi
             fi
         elif [[ -f "$RKN_BIN" ]]; then

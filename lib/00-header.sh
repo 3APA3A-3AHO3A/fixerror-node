@@ -97,6 +97,19 @@ RKN_SAVE="/etc/fixerror-node/rkn-block.list"      # последние скач�
 RKN_ALLOW_FILE="/etc/fixerror-node/rkn-allow.txt"  # сети, которые не блокировать никогда
 RKN_LISTS_URL="https://raw.githubusercontent.com/shadow-netlab/traffic-guard-lists/main/public"
 RKN_LISTS="government_networks.list antiscanner.list skipa.list"
+# Запасные источники (полные адреса через пробел): берутся, если скачались и
+# не пустые; сбой запасного не мешает обновлению. Сейчас — первоисточник skipa
+# (tread-lightly), с которого его берёт shadow-netlab: если тот перестанет
+# обновляться, свежие сети придут отсюда.
+RKN_EXTRA_URLS="https://raw.githubusercontent.com/tread-lightly/CyberOK_Skipa_ips/main/lists/skipa_cidr.txt"
+# Журнал отброшенных: ядро пишет не больше RKN_LOG_LIMIT записей (сам DROP не
+# ограничен), rsyslog складывает их в отдельный файл, logrotate его режет
+RKN_LOG_PREFIX="[RKN-BLOCK] "
+RKN_LOG_LIMIT="10/min"
+RKN_LOG_BURST="20"
+RKN_LOG_FILE="/var/log/rkn-block.log"
+RKN_RSYSLOG_CONF="/etc/rsyslog.d/21-rkn-block.conf"
+RKN_LOGROTATE_CONF="/etc/logrotate.d/rkn-block"
 UFW_BEFORE6="/etc/ufw/before6.rules"
 # Сети CDN-провайдера по умолчанию: на CDN-нодах клиенты приходят с них, и
 # если списки РКН их когда-нибудь заденут, нода останется без клиентов

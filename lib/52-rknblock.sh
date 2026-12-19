@@ -2,7 +2,8 @@
 #  ЗАЩИТА ОТ ПРОБЕРОВ РКН
 #  Входящие соединения из госсетей и сетей сканеров отбрасываются: набор
 #  ipset из списков shadow-netlab/traffic-guard-lists, правило в before.rules
-#  ufw, обновление раз в сутки (systemd-таймер rkn-block.timer)
+#  ufw, обновление раз в сутки (systemd-таймер rkn-block.timer), журнал
+#  отброшенных с лимитом записей и ротацией (/var/log/rkn-block.log)
 # ##########################################################################
 
 # Зачем. Проберы ТСПУ и сканеры подключаются к ноде как клиенты и по ответу
@@ -24,6 +25,59 @@ rkn_block_enabled() {
     return 1
 }
 
+rkn_log_enabled() {
+    [[ "${RKN_LOG:-y}" =~ ^[Yy]$ ]] && return 0
+    return 1
+}
+
+# Журнал отброшенных: rsyslog уводит записи с нашей меткой в отдельный файл
+# (и не пускает дальше — в kern.log и syslog они не двоятся), logrotate режет
+# его каждый день и по размеру. Без rsyslog записи остаются только в journald,
+# у которого свои лимиты размера; rkn-block --stats читает оттуда.
+rkn_write_logging() {
+    if ! rkn_log_enabled; then
+        rkn_remove_logging
+        return 0
+    fi
+    cat <<CONF > "$RKN_LOGROTATE_CONF"
+# fixerror-node: журнал отброшенных защитой от проберов РКН
+$RKN_LOG_FILE {
+    daily
+    rotate 14
+    maxsize 50M
+    missingok
+    notifempty
+    compress
+    delaycompress
+    postrotate
+        [ -x /usr/lib/rsyslog/rsyslog-rotate ] && /usr/lib/rsyslog/rsyslog-rotate || true
+    endscript
+}
+CONF
+    if [[ -d "$(dirname "$RKN_RSYSLOG_CONF")" ]] && command -v rsyslogd >/dev/null 2>&1; then
+        cat <<CONF > "$RKN_RSYSLOG_CONF"
+# fixerror-node: журнал отброшенных защитой от проберов РКН — в свой файл
+:msg, contains, "$RKN_LOG_PREFIX" -$RKN_LOG_FILE
+& stop
+CONF
+        if [[ ! -e "$RKN_LOG_FILE" ]]; then
+            install -m 640 /dev/null "$RKN_LOG_FILE"
+            getent passwd syslog >/dev/null 2>&1 && chown syslog:adm "$RKN_LOG_FILE" 2>/dev/null
+        fi
+        systemctl restart rsyslog >>"$SETUP_LOG" 2>&1 || true
+    fi
+    return 0
+}
+
+# Правила rsyslog и logrotate убираются; сам журнал остаётся
+rkn_remove_logging() {
+    if [[ -f "$RKN_RSYSLOG_CONF" ]]; then
+        rm -f "$RKN_RSYSLOG_CONF"
+        systemctl restart rsyslog >>"$SETUP_LOG" 2>&1 || true
+    fi
+    return 0
+}
+
 # Скрипт обновления. Настройки вписываются при установке, тело — общее.
 rkn_write_updater() {
     {
@@ -33,9 +87,14 @@ rkn_write_updater() {
 # Запуск: rkn-block            скачать списки и обновить наборы
 #         rkn-block --restore  при загрузке, до ufw: поднять наборы из сохранённой копии
 #         rkn-block --print    скачать и показать, что попадёт в наборы; ничего не менять
+#         rkn-block --stats [часов]  кто стучался: счётчики правила и журнал за 24 ч (или за N ч)
 set -u
 URL=\${RKN_LISTS_URL:-$RKN_LISTS_URL}
 LISTS=\${RKN_LISTS:-"$RKN_LISTS"}
+EXTRA=\${RKN_EXTRA_URLS-"$RKN_EXTRA_URLS"}
+LOG_PREFIX="$RKN_LOG_PREFIX"
+LOG_FILE=\${RKN_LOG_FILE:-$RKN_LOG_FILE}
+LOG_LIMIT="$RKN_LOG_LIMIT"
 SAVE=\${RKN_SAVE:-$RKN_SAVE}
 ALLOW=\${RKN_ALLOW_FILE:-$RKN_ALLOW_FILE}
 PANEL_IP=$PANEL_IP
@@ -44,6 +103,7 @@ HEAD
         cat <<'BODY'
 SET4=rkn-block; SET6=rkn-block6
 MIN4=500          # меньше сетей — значит, список сломан; наборы не трогаем
+MIN_EXTRA=20      # запасной источник короче — сломан, его не берём
 STATE=/var/lib/rkn-block
 MODE=${1:-}
 
@@ -82,15 +142,69 @@ if [ "$MODE" = --restore ]; then
     exit 0
 fi
 
+if [ "$MODE" = --stats ]; then
+    HOURS=${2:-24}
+    case "$HOURS" in ''|*[!0-9]*) echo "часы — целым числом: rkn-block --stats 24"; exit 1 ;; esac
+    # Счётчики правила DROP: все отброшенные пакеты с последней перезагрузки ufw
+    c4=$(iptables -nvxL ufw-before-input 2>/dev/null | awk '/match-set rkn-block src/ && $3 == "DROP" { print $1 " пакетов, " $2 " байт"; exit }')
+    c6=$(ip6tables -nvxL ufw6-before-input 2>/dev/null | awk '/match-set rkn-block6 src/ && $3 == "DROP" { print $1 " пакетов, " $2 " байт"; exit }')
+    echo "Отброшено с последней перезагрузки ufw: IPv4 ${c4:-правила нет}; IPv6 ${c6:-правила нет}"
+    # Журнал: ядро пишет не больше $LOG_LIMIT, поэтому это выборка, а не все пакеты.
+    # Берём из journald (там есть время, и он переживает перезагрузки), без него — из файла.
+    LINES=$(journalctl _TRANSPORT=kernel --since "$HOURS hours ago" -o cat --no-pager 2>/dev/null | grep -F "$LOG_PREFIX")
+    [ -z "$LINES" ] && [ -r "$LOG_FILE" ] && LINES=$(tail -n 20000 "$LOG_FILE" | grep -F "$LOG_PREFIX")
+    if [ -z "$LINES" ]; then
+        echo "В журнале за $HOURS ч записей нет"
+        exit 0
+    fi
+    echo "Записей в журнале за $HOURS ч: $(printf '%s\n' "$LINES" | grep -c .) (пишется не больше $LOG_LIMIT)"
+    printf '%s\n' "$LINES" | awk '
+        { src = ""; dpt = "-"; proto = "-"
+          for (i = 1; i <= NF; i++) {
+              if ($i ~ /^SRC=/) src = substr($i, 5)
+              else if ($i ~ /^DPT=/) dpt = substr($i, 5)
+              else if ($i ~ /^PROTO=/) proto = substr($i, 7)
+          }
+          if (src == "") next
+          s[src]++; p[proto "/" dpt]++ }
+        END {
+          print "Источники (записей, адрес):"
+          for (k in s) printf "  %6d  %s\n", s[k], k | "sort -rn | head -10"
+          close("sort -rn | head -10")
+          print "Куда стучались (записей, протокол/порт):"
+          for (k in p) printf "  %6d  %s\n", p[k], k | "sort -rn | head -10"
+          close("sort -rn | head -10")
+          printf "Разных адресов: %d\n", length(s)
+        }'
+    exit 0
+fi
+
 TMP=$(mktemp -d /var/tmp/rkn.XXXXXX); trap 'rm -rf "$TMP"' EXIT
+mkdir "$TMP/src"
 for f in $LISTS; do
-    curl -fsSL --retry 3 --max-time 120 -o "$TMP/$f" "$URL/$f" || fail "не удалось скачать $f"
+    curl -fsSL --retry 3 --max-time 120 -o "$TMP/src/$f" "$URL/$f" || fail "не удалось скачать $f"
 done
+
+# Запасные источники: сбой или подозрительно короткий список — пропускаем с
+# записью в журнал, обновление по основным спискам идёт дальше
+extra_ok=0; extra_bad=0; i=0
+for u in $EXTRA; do
+    i=$((i + 1))
+    if ! curl -fsSL --retry 3 --max-time 120 -o "$TMP/extra" "$u"; then
+        log "запасной источник пропущен: не скачался $u"; extra_bad=$((extra_bad + 1)); continue
+    fi
+    k=$(tr -d '\r' < "$TMP/extra" | grep -cE '^[[:space:]]*[0-9a-fA-F]*[.:][0-9a-fA-F.:]*(/[0-9]+)?([[:space:]#]|$)')
+    if [ "$k" -lt $MIN_EXTRA ]; then
+        log "запасной источник пропущен: в нём $k сетей, похоже, сломан ($u)"; extra_bad=$((extra_bad + 1)); continue
+    fi
+    mv "$TMP/extra" "$TMP/src/extra-$i"; extra_ok=$((extra_ok + 1))
+done
+rm -f "$TMP/extra"
 
 # Берём только сети. Слишком широкие (IPv4 шире /16, IPv6 шире /24) не
 # берём: в этих списках таких нет, и если появятся, это ошибка списка,
 # которая отрезала бы от ноды целые провайдеры.
-cat "$TMP"/* | tr -d '\r' | awk '
+cat "$TMP"/src/* | tr -d '\r' | awk '
     { sub(/#.*/, "") }            # комментарий бывает и в конце строки с сетью
     /^[[:space:]]*$/ { next }
     { n = $1 }
@@ -116,6 +230,7 @@ n4=$(grep -vc ':' "$TMP/nets"); n6=$(grep -c ':' "$TMP/nets")
 
 cat "$TMP/nets" "$TMP/allow" > "$TMP/list"
 msg="сетей: IPv4 $n4, IPv6 $n6, исключений $(grep -c . "$TMP/allow")"
+[ -n "$EXTRA" ] && msg="$msg, запасных источников $extra_ok из $((extra_ok + extra_bad))"
 [ -s "$TMP/skipped" ] && msg="$msg, $(cat "$TMP/skipped")"
 
 if [ "$MODE" = --print ]; then
@@ -195,6 +310,11 @@ rkn_rules_render() {
     local chain="ufw-before-input" set="rkn-block"
     [[ "$1" == 6 ]] && { chain="ufw6-before-input"; set="rkn-block6"; }
     echo "$RKN_MARK"
+    # Журнал: запись о новом входящем из списков, не чаще лимита; сам DROP
+    # ниже срабатывает на каждый пакет независимо от лимита
+    if rkn_log_enabled; then
+        echo "-A $chain -m conntrack --ctstate NEW -m set --match-set $set src -m limit --limit $RKN_LOG_LIMIT --limit-burst $RKN_LOG_BURST -j LOG --log-prefix \"$RKN_LOG_PREFIX\" --log-level 4"
+    fi
     echo "-A $chain -m conntrack --ctstate NEW -m set --match-set $set src -j DROP"
     return 0
 }
@@ -270,6 +390,7 @@ comp_rkn_block() {
     rkn_write_allow
     rkn_write_updater
     rkn_write_units
+    rkn_write_logging
     systemctl daemon-reload >>"$SETUP_LOG" 2>&1
 
     # Сначала наборы, потом правило: наоборот ufw не перезагрузится
@@ -296,6 +417,14 @@ comp_rkn_block() {
     echo "  Режутся новые входящие из этих сетей; ответы на исходящие проходят"
     echo "  Обновление: раз в сутки в 02:30 UTC, плюс до часа"
     echo "  Исключения: $RKN_ALLOW_FILE (IP панели — всегда)"
+    if rkn_log_enabled; then
+        if [[ -f "$RKN_RSYSLOG_CONF" ]]; then
+            echo "  Журнал отброшенных: $RKN_LOG_FILE (не больше $RKN_LOG_LIMIT, ротация раз в сутки, 14 дней)"
+        else
+            echo "  Журнал отброшенных: journalctl -k -g RKN-BLOCK (rsyslog нет, отдельного файла не будет)"
+        fi
+        echo "  Кто стучался: sudo rkn-block --stats"
+    fi
     return 0
 }
 
@@ -305,6 +434,7 @@ rkn_block_off() {
     rkn_rules_remove || return 1
     ufw reload >>"$SETUP_LOG" 2>&1 || { echo "  [СБОЙ] ufw не перезагрузился"; return 1; }
     systemctl disable --now rkn-block.timer >>"$SETUP_LOG" 2>&1 || true
+    rkn_remove_logging
     rm -f "$RKN_UFW_DROPIN"
     systemctl daemon-reload >>"$SETUP_LOG" 2>&1
     ipset destroy rkn-block 2>/dev/null || true
