@@ -241,6 +241,10 @@ DPI probers and scanners connect to a node like clients and recognise a VPN by i
 - The panel IP is never blocked. On CDN nodes the installer also exempts the CDN provider networks from `CDN_RKN_ALLOW_DEFAULT` (none are built in: set them in the answers file or at install time), because clients arrive from there. Your own exceptions (e.g. a Russian server that forwards traffic to the node) go into `/etc/fixerror-node/rkn-allow.txt`, one per line; then run `sudo rkn-block`. At install time they can be set in `RKN_ALLOW`.
 - Updates: `/usr/local/sbin/rkn-block` + `rkn-block.timer`, daily at 02:30 UTC ± 1 h. A broken list (fewer than 500 networks), a failed download and networks wider than /16 are rejected: the sets stay as they were, and the failure is reported to Telegram at most once a day.
 - After a reboot the sets are restored from a saved copy before ufw starts (`rkn-block-restore.service`, drop-in `ufw.service.d/rkn-block.conf`). Otherwise a rule that refers to a missing set would stop ufw from starting.
+- Backup source: the upstream of `skipa` ([tread-lightly/CyberOK_Skipa_ips](https://github.com/tread-lightly/CyberOK_Skipa_ips), `skipa_cidr.txt`), which shadow-netlab copies. The lists match today; if shadow-netlab stops updating, fresh networks still arrive from here. A failed backup source or one with fewer than 20 networks does not stop the update: it is skipped and logged to `journalctl -t rkn-block`. URLs are set in `RKN_EXTRA_URLS`.
+- Drop log: a LOG rule tagged `[RKN-BLOCK]` sits before the DROP, limited to 10 entries a minute (the DROP itself has no limit), so the log is a sample rather than every packet and cannot fill the disk (up to ~4 MB a day). rsyslog writes the entries to `/var/log/rkn-block.log` (not duplicated into `kern.log` and `syslog`), logrotate rotates it daily and at 50 MB and keeps 14 days. Where rsyslog is not running (the installer does not start it), the entries stay in journald only (`journalctl -k -g RKN-BLOCK`). To turn the log off: `RKN_LOG="n"` in the answers file and reinstall the protection.
+- Who knocked: `sudo rkn-block --stats` (or `--stats 6` for 6 hours): packets dropped since the last ufw reload (rule counters), top sources and ports from the log.
+- Install or update only the protection, without the menu or tmux: `sudo bash setup.sh --rkn-block`. It does not touch Xray or the node and also works on servers without a node (panel, website): ufw must be enabled, your exceptions go into `rkn-allow.txt` beforehand.
 - To see what would go into the sets without changing anything: `sudo rkn-block --print`. To turn it off: menu item 2 → 28 → 2.
 
 </details>
@@ -313,7 +317,7 @@ Secret files have mode 600. Service logs: `journalctl -t node-pull`, `journalctl
 | `40-system.sh` | swap, packages, sysctl, time, MTU, disk, auto-updates |
 | `45-preflight.sh` | server checks, cloud-init and apt, tmux, lock |
 | `50-security.sh` | accounts, server keys, SSH, UFW and torrents, fail2ban |
-| `52-rknblock.sh` | protection from RKN probers: ipset, ufw rule, timer |
+| `52-rknblock.sh` | protection from RKN probers: ipset, ufw rule, timer, drop log |
 | `60-node.sh` | Docker and the node container |
 | `61-xrayfork.sh` | the node Xray core: build and release choice, SHA-256 check, rollback, compose mount |
 | `62-geodata.sh` | geo databases: first download, directory mount, block for the panel profile |
