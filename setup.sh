@@ -7086,6 +7086,11 @@ if [[ "${1:-}" == "--rkn-block" ]]; then
         # shellcheck disable=SC1090
         source "$INSTALL_STATE"
     fi
+    # Файла ответов на ноде может уже не быть: IP панели тогда берём из
+    # стоящего скрипта, иначе панель выпала бы из исключений
+    if [[ -z "${PANEL_IP:-}" && -f "$RKN_BIN" ]]; then
+        PANEL_IP=$(sed -n 's/^PANEL_IP=\([0-9a-fA-F.:]*\)$/\1/p' "$RKN_BIN" | head -1)
+    fi
     RKN_BLOCK="y"
     if comp_rkn_block; then exit 0; else exit 1; fi
 fi
