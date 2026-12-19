@@ -43,6 +43,7 @@ rkn_write_logging() {
     cat <<CONF > "$RKN_LOGROTATE_CONF"
 # fixerror-node: журнал отброшенных защитой от проберов РКН
 $RKN_LOG_FILE {
+    su root adm
     daily
     rotate 14
     maxsize 50M
